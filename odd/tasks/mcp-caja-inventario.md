@@ -1,0 +1,92 @@
+# Servidor MCP sobre la API de caja-inventario
+
+Segundo consumidor del contrato `/api/v1` de `caja-inventario`, expuesto como herramientas MCP
+a cualquier cliente (Pi, Claude Desktop, Cursor). Repo propio en `proyecto-de-ia-portfolio`;
+le habla por HTTP al deploy existente.
+
+Delimitadores: `S#` = requisito, `T#` = tarea, `L#` = log. Los `S#` citan textual lo que pidió
+el humano; lo derivado se marca como `[derivado]`.
+
+## Specs
+
+**S1** — "quiero hacer otro proyecto para portfolio con caracteristicas ia". El entregable es
+un servidor MCP ejecutable y consumible por un cliente real, no un notebook ni un demo
+descartable. Sin GPU ni inferencia local en ninguna parte.
+
+**S2** — "stdio + streamable HTTP". Dos transportes, en dos slices: `stdio` primero (consumo
+local desde Pi/Claude Desktop/Cursor) y `streamable HTTP` después (desplegable). Ambos
+comparten el mismo registro de tools; ninguno reimplementa lógica de negocio.
+
+**S3** — "Lectura + escritura con guardas". Se exponen las 11 operaciones del contrato,
+incluidas las de escritura, pero toda escritura pasa por guardas: gate de habilitación
+fail-closed, preview antes de commit, y ninguna herramienta acepta importes.
+
+**S4** — "Primero leer las rutas de caja-inventario". Resuelto: la superficie es
+`GET/POST /productos`, `GET/PATCH /productos/{id}`, `POST /productos/{id}/ajustes`,
+`GET/POST /ventas`, `GET /ventas/{id}`, y los tres `GET /reportes/*`. Cinco scopes:
+`productos:read`, `productos:write`, `ventas:read`, `ventas:write`, `reportes:read`.
+
+**S5** — `[derivado]` Correspondencia 1:1 con el contrato: cada operación de `/api/v1` tiene
+exactamente un tool, y ningún tool llama a un endpoint que no esté en el contrato. Un contract
+test compara el registro de tools contra `src/server/api/openapi.ts` y falla ante drift.
+
+**S6** — `[derivado]` El token de la API existe solo en el servidor MCP (`CAJA_API_TOKEN`). El
+cliente MCP nunca lo ve, nunca lo recibe y no puede elegirlo por argumento. MCP es un límite
+de confianza, no un pasamanos.
+
+**S7** — `[derivado]` Escritura fail-closed: los tools con scope `*:write` no se registran si
+`MCP_WRITE_ENABLED` no está en `1`. Por defecto el servidor es de solo lectura. Los tools se
+declaran con `readOnlyHint` / `destructiveHint` correctos para que el cliente advierta.
+
+**S8** — `[derivado]` `registrar_venta` es de dos fases. Sin `confirmar` (default `false`)
+devuelve la venta proyectada —total y stock resultante— sin escribir nada. Con
+`confirmar: true` la comete. El esquema no acepta importes: el cuerpo lleva `productoId` y
+`cantidad`, y el servidor produce los precios, igual que el resto del sistema.
+
+**S9** — `[derivado]` La `claveIdempotencia` la genera el servidor MCP por invocación y la
+reusa en sus reintentos internos. Nunca la genera el modelo.
+
+**S10** — `[derivado]` Bajo transporte `stdio`, stdout es el canal del protocolo: ningún log,
+`console.log`, ni salida de librería puede ir a stdout. Todo diagnóstico va a stderr.
+
+**S11** — `[derivado]` Los tests de tools no levantan un proceso: usan el par de transporte en
+memoria del SDK. El único test que abre un socket es el de `streamable HTTP`.
+
+## Tasks
+
+| ID | Spec | Tarea | Ruta |
+| --- | --- | --- | --- |
+| T1 | S4, S6 | Scaffold: `package.json`, TypeScript, config por entorno validada, cliente HTTP tipado contra `/api/v1` con manejo de 401/429/500 | inline |
+| T2 | S2, S7, S10 | Registro de tools y servidor `stdio`: 7 de lectura primero, logging a stderr | inline |
+| T3 | S5 | Contract test contra el spec de `openapi.ts` (drift de rutas y scopes) | inline |
+| T4 | S3, S8, S9 | Tools de escritura con guardas: gate, preview/commit, idempotencia server-side, sin importes | inline |
+| T5 | S2 | Transporte `streamable HTTP` con sesiones, sobre el mismo registro | inline |
+| T6 | S1 | README, guion de demo, evidencia contra el deploy real | inline |
+
+## Log
+
+**L1** — Pedido original, verbatim:
+
+> hola querido gentle-shell pedazo de animal. cree este directorio o worktree no se como deberia llamarlo pero bueno cree /proyecto-de-ia-portfolio porque quiero hacer otro proyecto para portfolio con caracteristicas ia, asi como hicimos con caja-inventario si recordas. pero antes de comenzar queria conversar un poco, conversar sobre IA. sabemos que hoy en dia si buscamos aplicar a alguna empresa chica, mediana o grande en todas estan haciendo proyectos con caracteristicas de ia, no solamente usar ia para desarrollar sino incorporar ia a los proyectos que lo necesitan. sabemos que tengo una pc un poco limitada como para ponerme a trabajar con ia localmente ya que no cuento con uan buena gpu y vram ni tampoco tengo tanta memoria ram. pero queria saber que tipo de proyecto con caracteristicas ia  podemos hacer para sumar al portfolio de acuerdo con el equipo que tengo? incorporar ia a los proyectos hoy en dia es una skill muy demandada, he visto que se desarrollan proyectos con langgraph, langchain, archivos notebook.yml o algo asi, estos se usan cuando queremos desarrollar un agente autonomo que realice cosas dentro de un proyecto sea un sitio web, una app, un sistema, como esta hecho gentle-shell? con alguno de estos? no necesariamente quiero hacer un proyecto si o si con algunas de estas tecnologias que te nombre pero si mi pc esta en condiciones podriamos verlo
+
+**L2** — Hardware medido en esta sesión (2026-11-27): i3-10100F 4c/8t; WSL con **3.8 GB** de
+RAM visibles (el fix acordado de +8 GB y `.wslconfig memory=10GB` **no está aplicado**); GT 710
+2 GB DDR3 (Kepler, compute 3.5) = inservible para inferencia; 947 GB libres. Conclusión: el
+proyecto no usa inferencia local. Ninguna decisión depende de la GPU.
+
+**L3** — Decisión de dirección: el humano eligió "Servidor MCP sobre una API tuya" entre
+cuatro direcciones ofrecidas (MCP / RAG con citas / agente con LangGraph / harness de evals).
+
+**L4** — Respuestas del humano al cuestionario de alcance, verbatim: dominio = "Primero leer las
+rutas de caja-inventario"; transporte = "stdio + streamable HTTP"; tools = "Lectura +
+escritura con guardas".
+
+**L5** — Inventario leído en `caja-inventario` (commit `2bb01e7`): 11 operaciones bajo
+`/api/v1`, 5 scopes, y `/api/v1/openapi.json` publica el spec generado desde
+`src/server/api/openapi.ts`. Precedente in-repo: `src/server/asistente/api.ts` ya consume esta
+API como tool calls, así que el servidor MCP es el segundo consumidor del mismo contrato.
+Decisión: repo aparte en `proyecto-de-ia-portfolio`, comunicación HTTP con el deploy existente.
+
+**L6** — El harness de esta sesión rechazó una mutación en `caja-inventario`: el proyecto MCP
+vive acá y no modifica el repo de origen. Si hiciera falta un cambio en `caja-inventario` para
+exponer algo, es otro proyecto y otra sesión.
