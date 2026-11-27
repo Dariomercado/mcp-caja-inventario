@@ -380,6 +380,139 @@ test('un fallo de red al registrar la venta se reintenta una vez con exactamente
   }
 });
 
+test('registrar_venta no reintenta lo que la API ya respondio, ni un cuerpo invalido', async () => {
+  const fallos: { caso: string; error: ErrorApi }[] = [
+    { caso: '409 conflicto', error: new ErrorApi('http', 'La API respondio 409: conflicto', { status: 409 }) },
+    { caso: '500 error interno', error: new ErrorApi('http', 'La API respondio 500: error interno', { status: 500 }) },
+    {
+      caso: '429 cupo agotado',
+      error: new ErrorApi('http', 'La API respondio 429: cupo agotado', { status: 429, retryAfterSegundos: 5 }),
+    },
+    { caso: '400 datos invalidos', error: new ErrorApi('http', 'La API respondio 400: datos invalidos', { status: 400 }) },
+    { caso: 'cuerpo que no es JSON', error: new ErrorApi('json', 'La API respondio algo que no es JSON (POST /ventas)') },
+  ];
+
+  for (const fallo of fallos) {
+    const { cliente, pedidos } = clienteFalso(() => {
+      throw fallo.error;
+    });
+    const { client, cerrar } = await conectar(cliente, CONFIG_ESCRITURA);
+
+    try {
+      const resultado = await client.callTool({
+        name: 'registrar_venta',
+        arguments: { items: [{ productoId: 'p1', cantidad: 1 }], confirmar: true },
+      });
+
+      assert.equal((resultado as { isError?: boolean }).isError, true, `${fallo.caso} tiene que volver como error`);
+      assert.equal(pedidos.length, 1, `${fallo.caso}: un solo POST /ventas; reintentarlo a ciegas duplicaria la venta`);
+    } finally {
+      await cerrar();
+    }
+  }
+});
+
+test('un timeout al registrar la venta se reintenta con exactamente la misma clave', async () => {
+  let posts = 0;
+  const { cliente, pedidos } = clienteFalso((pedido) => {
+    if (pedido.metodo !== 'POST' || pedido.ruta !== '/ventas') {
+      throw new Error(`pedido inesperado: ${pedido.metodo} ${pedido.ruta}`);
+    }
+    posts += 1;
+    if (posts === 1) throw new ErrorApi('timeout', 'La API no respondio en 1000 ms (POST /ventas)');
+    return { id: 'v1', numero: 1, totalCentavos: 450_000 };
+  });
+  const { client, cerrar } = await conectar(cliente, CONFIG_ESCRITURA);
+
+  try {
+    const resultado = await client.callTool({
+      name: 'registrar_venta',
+      arguments: { items: [{ productoId: 'p1', cantidad: 1 }], confirmar: true },
+    });
+
+    assert.equal((resultado as { isError?: boolean }).isError ?? false, false, textoDe(resultado));
+    assert.equal(pedidos.length, 2, 'un timeout es transitorio: se reintenta una sola vez');
+
+    const primera = headerDe(pedidos[0] ?? { metodo: '', ruta: '' }, 'Idempotency-Key');
+    const segunda = headerDe(pedidos[1] ?? { metodo: '', ruta: '' }, 'Idempotency-Key');
+    assert.ok(primera !== undefined && primera !== '', 'todo POST /ventas necesita Idempotency-Key');
+    assert.equal(primera, segunda, 'el reintento de un timeout tiene que reusar la clave o la API cobra dos veces');
+  } finally {
+    await cerrar();
+  }
+});
+
+test('el preview proyecta cada producto con su propio precio y stock', async () => {
+  const catalogo: Record<string, { id: string; nombre: string; precioCentavos: number; stock: number }> = {
+    p1: { id: 'p1', nombre: 'Azucar', precioCentavos: 150_000, stock: 10 },
+    p2: { id: 'p2', nombre: 'Yerba', precioCentavos: 333_333, stock: 4 },
+  };
+  const { cliente, pedidos } = clienteFalso((pedido) => {
+    const producto = catalogo[pedido.ruta.replace('/productos/', '')];
+    if (pedido.metodo === 'GET' && producto !== undefined) return producto;
+    throw new Error(`pedido inesperado: ${pedido.metodo} ${pedido.ruta}`);
+  });
+  const { client, cerrar } = await conectar(cliente, CONFIG_ESCRITURA);
+
+  try {
+    const resultado = await client.callTool({
+      name: 'registrar_venta',
+      arguments: {
+        items: [
+          { productoId: 'p1', cantidad: 3 },
+          { productoId: 'p2', cantidad: 1 },
+        ],
+      },
+    });
+
+    assert.equal((resultado as { isError?: boolean }).isError ?? false, false, textoDe(resultado));
+    assert.deepEqual(
+      pedidos.map((pedido) => pedido.ruta),
+      ['/productos/p1', '/productos/p2'],
+      'cada producto se lee por separado',
+    );
+
+    const cuerpo = JSON.parse(textoDe(resultado)) as {
+      totalCentavos: number;
+      items: { productoId: string; precioCentavos: number; stockResultante: number }[];
+    };
+    assert.equal(cuerpo.totalCentavos, 783_333, 'un precio reusado entre productos da un total equivocado');
+
+    const lineaP2 = cuerpo.items.find((item) => item.productoId === 'p2');
+    assert.ok(lineaP2 !== undefined, 'el preview tiene que traer la linea de p2');
+    assert.equal(lineaP2.precioCentavos, 333_333);
+    assert.equal(lineaP2.stockResultante, 3, 'el stock proyectado de p2 es el suyo, no el de p1');
+  } finally {
+    await cerrar();
+  }
+});
+
+test('registrar_venta no coerciona confirmar ni acepta un carrito vacio', async () => {
+  const casos: { caso: string; argumentos: Record<string, unknown> }[] = [
+    {
+      caso: 'confirmar como string',
+      argumentos: { items: [{ productoId: 'p1', cantidad: 1 }], confirmar: 'true' },
+    },
+    { caso: 'confirmar como numero', argumentos: { items: [{ productoId: 'p1', cantidad: 1 }], confirmar: 1 } },
+    { caso: 'carrito vacio', argumentos: { items: [], confirmar: true } },
+    { caso: 'cantidad cero', argumentos: { items: [{ productoId: 'p1', cantidad: 0 }], confirmar: true } },
+  ];
+
+  for (const caso of casos) {
+    const { cliente, pedidos } = clienteFalso(() => ({ id: 'p1', precioCentavos: 100_000, stock: 10 }));
+    const { client, cerrar } = await conectar(cliente, CONFIG_ESCRITURA);
+
+    try {
+      const resultado = await client.callTool({ name: 'registrar_venta', arguments: caso.argumentos });
+
+      assert.equal((resultado as { isError?: boolean }).isError, true, `${caso.caso} tiene que rechazarse`);
+      assert.equal(pedidos.length, 0, `${caso.caso}: no puede llegar a la API`);
+    } finally {
+      await cerrar();
+    }
+  }
+});
+
 test('si no puede leer un producto para proyectar, registrar_venta falla en vez de inventar el total', async () => {
   const { cliente, pedidos } = clienteFalso((pedido) => {
     if (pedido.metodo === 'GET') {

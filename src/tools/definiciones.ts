@@ -112,7 +112,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
       ruta: '/ventas',
       titulo: 'Listar ventas',
       descripcion:
-        'Devuelve una página de ventas, de la más nueva a la más vieja. El cursor es el número de la última venta recibida. Los totales vienen en centavos enteros con su equivalente formateado.',
+        'Devuelve una página de ventas, de la más nueva a la más vieja. El cursor es el número de la última venta recibida. Los totales vienen en centavos enteros con su equivalente formateado. ' +
+        'Lista los movimientos uno por uno: si lo que hace falta es el cierre o el total de un día, usá reporte_caja, que los agrupa y no hay que paginar.',
       scope: 'ventas:read',
       esquema: {
         cursor: z.coerce
@@ -174,7 +175,7 @@ export function herramientasDeLectura(): DefinicionTool[] {
       metodo: 'GET',
       ruta: '/reportes/caja',
       titulo: 'Caja de un día',
-      descripcion: `Cierre de caja de un día: totales agrupados por medio de pago y gran total. ${NOTA_FECHAS}`,
+      descripcion: `Cierre de caja de un día: totales agrupados por medio de pago y gran total. Si además hace falta el detalle de cada venta de ese día, usá listar_ventas. ${NOTA_FECHAS}`,
       scope: 'reportes:read',
       esquema: { fecha: fechaISO.describe(`Día a consultar, YYYY-MM-DD. ${NOTA_FECHAS}`) },
       invocar: async (args, ctx) =>
