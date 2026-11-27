@@ -21,6 +21,10 @@ export type DefinicionTool = {
   nombre: string;
   titulo: string;
   descripcion: string;
+  /** Metodo HTTP de la operacion del contrato que esta herramienta envuelve. */
+  metodo: 'GET' | 'POST' | 'PATCH';
+  /** Path del contrato, con sus parametros sin sustituir: `/productos/{id}`. */
+  ruta: string;
   scope: ScopeApi;
   soloLectura: boolean;
   destructivo: boolean;
@@ -38,6 +42,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
   return [
     {
       nombre: 'listar_productos',
+      metodo: 'GET',
+      ruta: '/productos',
       titulo: 'Listar productos',
       descripcion:
         'Primera opcion para saber que hay en el catalogo. Devuelve una pagina de productos con stock y precio. Pagina por cursor: si la respuesta trae un cursor, pasalo de nuevo para ver la siguiente pagina. Los precios vienen en centavos enteros junto a su equivalente formateado; usa el formateado para mostrar, nunca dividas a mano.',
@@ -59,6 +65,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
     },
     {
       nombre: 'obtener_producto',
+      metodo: 'GET',
+      ruta: '/productos/{id}',
       titulo: 'Obtener un producto',
       descripcion: `Devuelve un producto por su id, con stock y precio. ${NOTA_ID} Si solo tenes el SKU, busca primero con listar_productos y toma el id de ahi.`,
       scope: 'productos:read',
@@ -73,6 +81,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
     },
     {
       nombre: 'listar_ventas',
+      metodo: 'GET',
+      ruta: '/ventas',
       titulo: 'Listar ventas',
       descripcion:
         'Devuelve una pagina de ventas, de la mas nueva a la mas vieja. El cursor es el numero de la ultima venta recibida. Los totales vienen en centavos enteros con su equivalente formateado.',
@@ -96,6 +106,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
     },
     {
       nombre: 'obtener_venta',
+      metodo: 'GET',
+      ruta: '/ventas/{id}',
       titulo: 'Obtener una venta',
       descripcion: `Devuelve una venta con sus lineas y sus pagos. ${NOTA_ID}`,
       scope: 'ventas:read',
@@ -110,6 +122,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
     },
     {
       nombre: 'reporte_ventas_por_dia',
+      metodo: 'GET',
+      ruta: '/reportes/ventas-por-dia',
       titulo: 'Ventas por dia',
       descripcion: `Total facturado y cantidad de ventas por dia, incluidos los dias sin ventas. ${NOTA_FECHAS}`,
       scope: 'reportes:read',
@@ -127,6 +141,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
     },
     {
       nombre: 'reporte_top_productos',
+      metodo: 'GET',
+      ruta: '/reportes/top-productos',
       titulo: 'Productos mas vendidos',
       descripcion: `Productos ordenados por cantidad vendida dentro de un rango de fechas. ${NOTA_FECHAS}`,
       scope: 'reportes:read',
@@ -147,6 +163,8 @@ export function herramientasDeLectura(): DefinicionTool[] {
     },
     {
       nombre: 'reporte_caja',
+      metodo: 'GET',
+      ruta: '/reportes/caja',
       titulo: 'Caja de un dia',
       descripcion: `Cierre de caja de un dia: totales agrupados por medio de pago y gran total. ${NOTA_FECHAS}`,
       scope: 'reportes:read',

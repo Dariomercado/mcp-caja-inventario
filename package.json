@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/stdio.ts",
+    "contrato:actualizar": "node scripts/actualizar-contrato.ts",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
