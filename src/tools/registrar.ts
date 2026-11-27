@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { ErrorApi } from '../api-client.ts';
 import type { ContextoTool, DefinicionTool } from './definiciones.ts';
+import { ErrorHerramienta } from './errores.ts';
 import { enriquecerCentavos } from './presentacion.ts';
 
 /**
@@ -10,8 +11,13 @@ import { enriquecerCentavos } from './presentacion.ts';
  * La diferencia entre "fetch failed" y "al token le falta el scope ventas:read, reintentar no
  * cambia nada" es la diferencia entre un agente que entra en loop y uno que para y pide lo que
  * le falta. Cada rama dice que hacer, no solo que paso.
+ *
+ * Un `ErrorHerramienta` trae su propio mensaje y pasa tal cual: lo levanto la herramienta, que
+ * sabe cual de sus varias dependencias fallo mejor que el status y el scope de la definicion.
  */
 export function mensajeDeFallo(def: DefinicionTool, error: unknown): string {
+  if (error instanceof ErrorHerramienta) return error.message;
+
   if (!(error instanceof ErrorApi)) {
     const detalle = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
     return `La herramienta ${def.nombre} fallo con un error inesperado: ${detalle}`;
@@ -43,8 +49,8 @@ export function mensajeDeFallo(def: DefinicionTool, error: unknown): string {
  *
  * El `as never` de `inputSchema` y del manejador es el precio de registrar en un bucle: el
  * SDK infiere los tipos de los argumentos a partir del shape literal, y eso se pierde cuando
- * la definicion llega como dato. Los tipos reales los valida Zod en runtime, y el contrato
- * esta cubierto por el test de registro, no por el compilador.
+ * la definicion llega como dato. La atadura entre schema y handler se verifica en el punto
+ * donde se declara la herramienta (`herramienta()` en `definiciones.ts`), no acá.
  */
 export function registrarHerramientas(
   server: McpServer,

@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { SCOPES_API } from './scopes.ts';
-import { herramientasDeLectura } from './tools/definiciones.ts';
+import { herramientasDeEscritura, herramientasDeLectura } from './tools/definiciones.ts';
 
 type Contrato = {
   paths: Record<string, Record<string, { description?: string }>>;
@@ -50,36 +50,31 @@ function operacionesDelContrato(): OperacionDelContrato[] {
   return salida;
 }
 
-/**
- * Operaciones del contrato que todavia no tienen herramienta. La lista solo puede achicarse:
- * T4 la deja vacia, porque S5 pide correspondencia 1:1 sobre las once.
- */
-const SIN_HERRAMIENTA_AUN = [
-  'POST /productos',
-  'PATCH /productos/{id}',
-  'POST /productos/{id}/ajustes',
-  'POST /ventas',
-];
+function todasLasHerramientas() {
+  return [...herramientasDeLectura(), ...herramientasDeEscritura()];
+}
 
+/** Correspondencia 1:1 sobre las once operaciones del contrato (S5). No hay excepciones. */
 test('el fixture describe las once operaciones que conocemos', () => {
   assert.equal(operacionesDelContrato().length, 11);
 });
 
-test('cada operacion documentada tiene exactamente una herramienta, salvo las pendientes declaradas', () => {
-  const implementadas = herramientasDeLectura().map((tool) => `${tool.metodo} ${tool.ruta}`);
+test('cada operacion documentada tiene exactamente una herramienta', () => {
+  const implementadas = todasLasHerramientas().map((tool) => `${tool.metodo} ${tool.ruta}`);
 
   for (const operacion of operacionesDelContrato()) {
-    if (SIN_HERRAMIENTA_AUN.includes(operacion.clave)) continue;
-
     const cuantas = implementadas.filter((clave) => clave === operacion.clave).length;
     assert.equal(cuantas, 1, `${operacion.clave} deberia tener exactamente una herramienta, tiene ${cuantas}`);
   }
+
+  assert.equal(implementadas.length, 11);
+  assert.deepEqual([...implementadas].sort(), operacionesDelContrato().map((operacion) => operacion.clave).sort());
 });
 
 test('cada herramienta envuelve una operacion que el contrato si publica', () => {
   const delContrato = new Set(operacionesDelContrato().map((operacion) => operacion.clave));
 
-  for (const tool of herramientasDeLectura()) {
+  for (const tool of todasLasHerramientas()) {
     assert.ok(delContrato.has(`${tool.metodo} ${tool.ruta}`), `${tool.nombre} apunta a ${tool.metodo} ${tool.ruta}, que el contrato no publica`);
   }
 });
@@ -87,7 +82,7 @@ test('cada herramienta envuelve una operacion que el contrato si publica', () =>
 test('el scope de cada herramienta es el que declara el contrato, no el que nos gustaria', () => {
   const porClave = new Map(operacionesDelContrato().map((operacion) => [operacion.clave, operacion]));
 
-  for (const tool of herramientasDeLectura()) {
+  for (const tool of todasLasHerramientas()) {
     const operacion = porClave.get(`${tool.metodo} ${tool.ruta}`);
     assert.ok(operacion, `falta la operacion ${tool.metodo} ${tool.ruta}`);
     assert.equal(tool.scope, operacion.scope, `${tool.nombre} declara ${tool.scope} y el contrato pide ${operacion.scope}`);
