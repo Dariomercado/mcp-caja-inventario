@@ -137,13 +137,18 @@ publicadas (el gate apagado se lee en el arranque por stderr), tres lecturas rea
 `precioFormateado` al lado del entero, `granTotalCentavos: 0` coherente con `$ 0,00`, y dos fechas
 inválidas (`2026-02-30`, `2026-11`) rechazadas **sin salir a la red**. T6 parcialmente cubierto.
 
-**L14** — Incidente: el token de la demo se pegó en el chat, así que quedó expuesto. Hay que
-revocarlo (`revocarToken` es idempotente; en SQL:
-`UPDATE "TokenApi" SET "revocadoEn" = now() WHERE "nombre" = 'mcp-portfolio' AND "revocadoEn" IS NULL`).
-Regla para T6: emitir uno nuevo y pasarlo por variable de entorno leída de un archivo
-(`CAJA_API_TOKEN="$(cat ~/.secrets/caja-token)" npm run demo`), nunca por el chat. Un token en la
-conversación está comprometido aunque el riesgo sea bajo.
+**L14** — Incidente: el token de la demo se pegó en el chat, así que quedó expuesto. **Revocado el
+2026-11-27 desde el SQL Editor del panel de Supabase** (confirmado por el humano). La lección vale
+para T6: el token se emite con `npm run token:emitir` y se pasa por variable de entorno leída de un
+archivo (`CAJA_API_TOKEN="$(cat ~/.secrets/caja-token)" npm run demo`), nunca por el chat. Un token
+en la conversación está comprometido aunque el riesgo sea bajo.
 
 **L15** — Borde a pulir en T6: los errores de validación de argumentos llegan al modelo envueltos
 en `MCP error -32602: Input validation error: ...`. El contenido es correcto y accionable; la
 envoltura es ruido de protocolo que el modelo tiene que atravesar.
+
+**L16** — Cuándo se necesita token: **T5 no lo necesita** (los tests usan el cliente falso). Se
+emite recién para T6. Para la demo de escritura alcanza un token de solo lectura: el preview de
+`registrar_venta` necesita `productos:read`, y el `confirmar: true` con ese token devuelve 403 —que
+es justamente la guarda que hay que mostrar— sin mover stock de producción. Una escritura real se
+demuestra contra el Docker local, no contra el deploy.
