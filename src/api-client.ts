@@ -5,28 +5,33 @@
  * necesite diagnostico lo escribe en stderr desde afuera.
  *
  * Todo fallo sale como ErrorApi con un `motivo` explicito, para que la capa de tools pueda
- * traducirlo a un mensaje util en vez de devolverle al modelo un "fetch failed".
+ * traducirlo a un mensaje util en vez de devolverle al modelo un "fetch failed". El cuerpo de
+ * error de la API es `{ error: { code, message } }`; `code` se preserva aparte porque es lo
+ * que un cliente debe ramificar.
  */
 
 export type MotivoError = 'http' | 'red' | 'timeout' | 'json';
+
+export type DetalleError = {
+  status?: number | null;
+  retryAfterSegundos?: number | null;
+  codigo?: string | null;
+  cause?: unknown;
+};
 
 export class ErrorApi extends Error {
   readonly motivo: MotivoError;
   readonly status: number | null;
   readonly retryAfterSegundos: number | null;
+  readonly codigo: string | null;
 
-  constructor(
-    motivo: MotivoError,
-    mensaje: string,
-    status: number | null = null,
-    retryAfterSegundos: number | null = null,
-    cause?: unknown,
-  ) {
-    super(mensaje, cause === undefined ? undefined : { cause });
+  constructor(motivo: MotivoError, mensaje: string, detalle: DetalleError = {}) {
+    super(mensaje, detalle.cause === undefined ? undefined : { cause: detalle.cause });
     this.name = 'ErrorApi';
     this.motivo = motivo;
-    this.status = status;
-    this.retryAfterSegundos = retryAfterSegundos;
+    this.status = detalle.status ?? null;
+    this.retryAfterSegundos = detalle.retryAfterSegundos ?? null;
+    this.codigo = detalle.codigo ?? null;
   }
 }
 
@@ -37,6 +42,7 @@ export type ParametrosQuery = Record<string, string | number | boolean | undefin
 export type OpcionesPedido = {
   query?: ParametrosQuery;
   cuerpo?: unknown;
+  headers?: Record<string, string>;
 };
 
 export type ClienteApi = {
@@ -66,22 +72,38 @@ function segundosDeRetryAfter(res: Response): number | null {
   return Number.isFinite(valor) ? valor : null;
 }
 
-async function mensajeDeError(res: Response): Promise<string> {
+type ErrorDeRespuesta = { mensaje: string; codigo: string | null };
+
+async function errorDeRespuesta(res: Response): Promise<ErrorDeRespuesta> {
   const crudo = await res.text().catch(() => '');
-  if (crudo !== '') {
-    try {
-      const cuerpo: unknown = JSON.parse(crudo);
-      if (typeof cuerpo === 'object' && cuerpo !== null) {
-        const posible = cuerpo as Record<string, unknown>;
-        if (typeof posible.error === 'string' && posible.error !== '') return posible.error;
-        if (typeof posible.message === 'string' && posible.message !== '') return posible.message;
-      }
-    } catch {
-      // Cuerpo no JSON (un 502 de proxy en HTML, por ejemplo): cae al texto crudo.
-    }
-    return crudo.slice(0, 300);
+  if (crudo === '') {
+    return { mensaje: res.statusText === '' ? `HTTP ${res.status}` : res.statusText, codigo: null };
   }
-  return res.statusText === '' ? `HTTP ${res.status}` : res.statusText;
+
+  try {
+    const cuerpo: unknown = JSON.parse(crudo);
+    if (typeof cuerpo === 'object' && cuerpo !== null) {
+      const raiz = cuerpo as Record<string, unknown>;
+
+      if (typeof raiz.error === 'object' && raiz.error !== null) {
+        const anidado = raiz.error as Record<string, unknown>;
+        const mensaje = typeof anidado.message === 'string' ? anidado.message : '';
+        if (mensaje !== '') {
+          return { mensaje, codigo: typeof anidado.code === 'string' && anidado.code !== '' ? anidado.code : null };
+        }
+      }
+      if (typeof raiz.error === 'string' && raiz.error !== '') {
+        return { mensaje: raiz.error, codigo: null };
+      }
+      if (typeof raiz.message === 'string' && raiz.message !== '') {
+        return { mensaje: raiz.message, codigo: null };
+      }
+    }
+  } catch {
+    // Cuerpo no JSON (un 502 de proxy en HTML, por ejemplo): cae al texto crudo.
+  }
+
+  return { mensaje: crudo.slice(0, 300), codigo: null };
 }
 
 function esTimeout(error: unknown): boolean {
@@ -99,6 +121,7 @@ export function crearClienteApi(config: ConfigCliente): ClienteApi {
       const headers: Record<string, string> = {
         authorization: `Bearer ${config.apiToken}`,
         accept: 'application/json',
+        ...opciones.headers,
       };
       if (opciones.cuerpo !== undefined) headers['content-type'] = 'application/json';
 
@@ -114,18 +137,20 @@ export function crearClienteApi(config: ConfigCliente): ClienteApi {
         res = await fetch(construirUrl(config.apiUrl, ruta, opciones.query), init);
       } catch (error) {
         if (esTimeout(error)) {
-          throw new ErrorApi('timeout', `La API no respondio en ${config.timeoutMs} ms (${metodo} ${ruta})`, null, null, error);
+          throw new ErrorApi('timeout', `La API no respondio en ${config.timeoutMs} ms (${metodo} ${ruta})`, {
+            cause: error,
+          });
         }
-        throw new ErrorApi('red', `No se pudo conectar con la API (${metodo} ${ruta})`, null, null, error);
+        throw new ErrorApi('red', `No se pudo conectar con la API (${metodo} ${ruta})`, { cause: error });
       }
 
       if (!res.ok) {
-        throw new ErrorApi(
-          'http',
-          `La API respondio ${res.status}: ${await mensajeDeError(res)}`,
-          res.status,
-          segundosDeRetryAfter(res),
-        );
+        const { mensaje, codigo } = await errorDeRespuesta(res);
+        throw new ErrorApi('http', `La API respondio ${res.status}: ${mensaje}`, {
+          status: res.status,
+          retryAfterSegundos: segundosDeRetryAfter(res),
+          codigo,
+        });
       }
 
       if (res.status === 204) return undefined as T;
@@ -134,7 +159,10 @@ export function crearClienteApi(config: ConfigCliente): ClienteApi {
       try {
         return JSON.parse(crudo) as T;
       } catch (error) {
-        throw new ErrorApi('json', `La API respondio algo que no es JSON (${metodo} ${ruta})`, res.status, null, error);
+        throw new ErrorApi('json', `La API respondio algo que no es JSON (${metodo} ${ruta})`, {
+          status: res.status,
+          cause: error,
+        });
       }
     },
   };

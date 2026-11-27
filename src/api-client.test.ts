@@ -79,6 +79,27 @@ test('un 429 expone los segundos de Retry-After para que el cliente pueda espera
   }
 });
 
+test('lee el mensaje y el codigo de la forma real de error de la API: { error: { code, message } }', async () => {
+  const srv = await servidorDePrueba((_req, res) =>
+    responderJson(res, 403, { error: { code: 'FORBIDDEN', message: 'el token no tiene el scope ventas:write' } }),
+  );
+
+  try {
+    const cliente = crearClienteApi({ apiUrl: srv.apiUrl, apiToken: 'cji_x', timeoutMs: 2_000 });
+    const error = await cliente.pedir('GET', '/productos').then(
+      () => assert.fail('deberia haber lanzado'),
+      (e: unknown) => e,
+    );
+
+    assert.ok(error instanceof ErrorApi);
+    assert.equal(error.status, 403);
+    assert.equal(error.codigo, 'FORBIDDEN');
+    assert.equal(error.message, 'La API respondio 403: el token no tiene el scope ventas:write');
+  } finally {
+    await srv.cerrar();
+  }
+});
+
 test('un 500 con cuerpo que no es JSON no rompe el parseo', async () => {
   const srv = await servidorDePrueba((_req, res) => {
     res.writeHead(500, { 'content-type': 'text/html' });
