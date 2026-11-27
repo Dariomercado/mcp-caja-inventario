@@ -59,7 +59,7 @@ memoria del SDK. El único test que abre un socket es el de `streamable HTTP`.
 | T1 | S4, S6 | Scaffold: `package.json`, TypeScript, config por entorno validada, cliente HTTP tipado contra `/api/v1` con manejo de 401/429/500 | inline |
 | T2 | S2, S7, S10 | Registro de tools y servidor `stdio`: 7 de lectura primero, logging a stderr | inline |
 | T3 | S5 | Contract test contra el spec de `openapi.ts` (drift de rutas y scopes) | inline |
-| T4 | S3, S8, S9 | Tools de escritura con guardas: gate, preview/commit, idempotencia server-side, sin importes | inline |
+| T4 | S3, S7, S8, S9 | Tools de escritura con guardas: gate fail-closed, preview/commit, idempotencia server-side, sin importes. Incluye el refactor de `definiciones.ts` de L8 (a)-(f) | inline |
 | T5 | S2 | Transporte `streamable HTTP` con sesiones, sobre el mismo registro | inline |
 | T6 | S1 | README, guion de demo, evidencia contra el deploy real | inline |
 
@@ -90,3 +90,28 @@ Decisión: repo aparte en `proyecto-de-ia-portfolio`, comunicación HTTP con el 
 **L6** — El harness de esta sesión rechazó una mutación en `caja-inventario`: el proyecto MCP
 vive acá y no modifica el repo de origen. Si hiciera falta un cambio en `caja-inventario` para
 exponer algo, es otro proyecto y otra sesión.
+
+**L7** — Sobre el token de la demo: el humano no eligió entre producción, local o diferir. No
+bloquea: T4 y T5 usan un cliente falso en los tests, `scripts/demo.ts` ya existe y lee
+`CAJA_API_TOKEN` del entorno sin imprimirlo, y el token se emite recién al llegar a T6.
+
+**L8** — Revisión de `src/tools/definiciones.ts` y decisiones tomadas antes de agregar las cuatro
+tools de escritura: (a) el cast manual de `args` duplica la forma del schema Zod y puede driftear
+sin que TypeScript lo note → helper `herramienta()` que ata `esquema` a `invocar` vía `z.infer`;
+(b) `soloLectura`/`destructivo`/`idempotente` repetidos siete veces → helper `lectura()`;
+(c) `metodo` duplica el tipo `Metodo` de `api-client.ts` → importarlo;
+(d) faltan acentos en las descripciones, que las ve el modelo y cualquier cliente MCP;
+(e) `reporte_top_productos` no declara la unidad que devuelve;
+(f) falta la guía de "cuándo usar esta herramienta y no aquella" entre `listar_ventas` y
+`reporte_caja`.
+
+**L9** — Entorno medido: host Windows **8.106 MB** con un solo módulo de 8 GB DDR4-2666 (3 slots
+libres); WSL entrega 3,8 GB por default y **no existe `.wslconfig`**; Windows 11 Pro 26300, WSL
+2.5.7.0. `memory=10GB` queda descartado mientras el host tenga 8 GB: la RAM de WSL es un reparto,
+no una suma. Paso gratis y seguro: `autoMemoryReclaim=gradual`. Después de agregar el módulo de
+8 GB: `memory=8GB`, no 10. Este proyecto no necesita más RAM: el servidor MCP es un cliente HTTP
+de ~60 MB.
+
+**L10** — `caja-inventario` ya tiene `origin` en `github.com/Dariomercado/caja-inventario`; este
+repo se creó con `git init` y no tiene remoto. Crear el repo en GitHub, elegir el nombre y
+pushear quedan a decisión del humano.
