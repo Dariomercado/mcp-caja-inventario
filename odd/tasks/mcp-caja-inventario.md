@@ -113,5 +113,37 @@ no una suma. Paso gratis y seguro: `autoMemoryReclaim=gradual`. Después de agre
 de ~60 MB.
 
 **L10** — `caja-inventario` ya tiene `origin` en `github.com/Dariomercado/caja-inventario`; este
-repo se creó con `git init` y no tiene remoto. Crear el repo en GitHub, elegir el nombre y
-pushear quedan a decisión del humano.
+repo se creó con `git init` y no tenía remoto. Creado como **público**:
+`github.com/Dariomercado/mcp-caja-inventario`, rama `main` (se renombró `feat/mcp-server`: `main`
+no tenía commits porque se ramificó antes del primero), topics `mcp`, `model-context-protocol`,
+typescript, nodejs, llm, ai-agents, rest-api, json-schema. Push verificado: último commit `37bc9a7`.
+
+**L11** — T4 cerrado: commits `52eed08` (las cuatro tools + gate) y `37bc9a7` (regresiones).
+**51/51 tests**, `tsc --noEmit` en 0. Verificación independiente (`gentle-ai-verify`): **PASS en S3,
+S7, S8 y S9, 16 mutaciones todas cazadas**. Hallazgos que cerró: L8(f) (guía cruzada
+`listar_ventas`/`reporte_caja`) y dos huecos reales de la suite — nada fallaba si el reintento de
+venta disparaba en un 409/500 (duplicaría la venta) ni si la proyección cacheaba el precio entre
+productos.
+
+**L12** — Observación de la verificación, anotada y no "corregida": S3 dice "ninguna herramienta
+acepta importes", pero `crear_producto`/`actualizar_producto` sí aceptan `precioCentavos` porque el
+contrato lo exige (`required`). La interpretación correcta: el importe prohibido es el que se
+*calcula* en una venta; el precio de catálogo lo fija un humano. No se rompe la creación de
+productos para satisfacer una lectura literal.
+
+**L13** — Demo ejecutada por el humano contra **producción** (2026-11-27) con un token de solo
+lectura (`productos:read,ventas:read,reportes:read`, cupo 60/min). Evidencia: 7 herramientas
+publicadas (el gate apagado se lee en el arranque por stderr), tres lecturas reales con
+`precioFormateado` al lado del entero, `granTotalCentavos: 0` coherente con `$ 0,00`, y dos fechas
+inválidas (`2026-02-30`, `2026-11`) rechazadas **sin salir a la red**. T6 parcialmente cubierto.
+
+**L14** — Incidente: el token de la demo se pegó en el chat, así que quedó expuesto. Hay que
+revocarlo (`revocarToken` es idempotente; en SQL:
+`UPDATE "TokenApi" SET "revocadoEn" = now() WHERE "nombre" = 'mcp-portfolio' AND "revocadoEn" IS NULL`).
+Regla para T6: emitir uno nuevo y pasarlo por variable de entorno leída de un archivo
+(`CAJA_API_TOKEN="$(cat ~/.secrets/caja-token)" npm run demo`), nunca por el chat. Un token en la
+conversación está comprometido aunque el riesgo sea bajo.
+
+**L15** — Borde a pulir en T6: los errores de validación de argumentos llegan al modelo envueltos
+en `MCP error -32602: Input validation error: ...`. El contenido es correcto y accionable; la
+envoltura es ruido de protocolo que el modelo tiene que atravesar.
