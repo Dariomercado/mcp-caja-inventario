@@ -154,6 +154,7 @@ es justamente la guarda que hay que mostrar— sin mover stock de producción. U
 demuestra contra el Docker local, no contra el deploy.
 
 **L17** — T5 cerrado: transporte `streamable HTTP` con sesiones, sobre el mismo registro (S2).
+Commits: `58f4863` (transporte) y `e0f3e62` (endurecimiento que salió de la verificación de L18).
 
 1. **El registro no se duplica.** Cada sesión monta un `McpServer` con `crearServidor()`, la misma
    costura de T1/T2/T4. `http-servidor.ts` decide transporte; si registrara tools, el gate de S7
@@ -220,7 +221,7 @@ uno preexistente que la documentación daba por bueno.
    (`Host` ajeno permitido): las dos cazadas. Las pruebas se corrieron en una copia en `/tmp`, no en
    el worktree.
 5. **Evidencia:** suite **64/64** (5 tests nuevos), `tsc --noEmit` en 0, y las cuatro mutaciones
-   probadas con su rojo correspondiente.
+   probadas con su rojo correspondiente. Todo eso vive en `e0f3e62`.
 6. **Advisories que no se tocan ahora:** sin expiración por inactividad de sesiones (el tope alcanza
    para un servidor local); un cliente no-navegador sin `Origin` se acepta a propósito; y el puerto
    0 interno sigue siendo válido para tests aunque `MCP_HTTP_PORT=0` se rechace en la config de
