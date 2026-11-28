@@ -178,10 +178,50 @@ demuestra contra el Docker local, no contra el deploy.
    `MCP_HTTP_PORT` (entero 1-65535: `0` se rechaza aunque internamente signifique «efímero») y
    `MCP_HTTP_HOST`. Un error de tipeo en el puerto no puede impedir que arranque `stdio`, que no usa
    puertos.
-6. **El test de socket es el único del repo (S11) y usa el cliente oficial del SDK**, no JSON-RPC
-   armado a mano: lo que hay que probar es la interop. Si el cliente oficial no conversa con este
-   servidor, el transporte no sirve aunque los tests de tools pasen en memoria.
+6. **El test del transporte usa el cliente oficial del SDK**, no JSON-RPC armado a mano: lo que
+   hay que probar es la interop. Si el cliente oficial no conversa con este servidor, el
+   transporte no sirve aunque los tests de tools pasen en memoria. Ojo: la cláusula de S11 «el
+   único test que abre un socket es el de streamable HTTP» **no se cumple** y no se cumplía antes
+   de este trabajo — `api-client.test.ts` ya levanta un servidor efímero desde `c28a18e`. Queda
+   registrado en L18.1 como discrepancia de spec, no como logro.
 7. **Evidencia:** suite **59/59** (8 nuevos: 5 de socket, 3 de config HTTP), `tsc --noEmit` en 0, y
    ensayo real del entry point (`npm run start:http` + `curl`): `initialize` devuelve `200` con
    `mcp-session-id` y el `serverInfo` de `caja-inventario`, **stdout en 0 bytes** y los diagnósticos
    por stderr.
+
+**L18** — Verificación independiente de T5 (`gentle-ai-verify`): tres hallazgos, dos del trabajo y
+uno preexistente que la documentación daba por bueno.
+
+1. **S11: la spec no se cumple, y ya no se cumplía.** `src/api-client.test.ts` levanta un servidor
+   real (`createServer` + `listen(0)`) desde `c28a18e`, mucho antes de este transporte. El
+   verificador marcó S11 **FAIL** con razón, y L17.6 afirmaba lo contrario. La cláusula literal
+   («el único test que abre un socket es el de streamable HTTP») es falsa desde T1. No se reescribe
+   la spec ni se borra ese test: se prueba el cliente HTTP de verdad, que es otra cosa que el
+   protocolo MCP. Queda como decisión pendiente — corregir la spec o mover el test — sin impacto
+   en el código.
+2. **DNS rebinding: hueco real, corregido.** El verificador reprodujo un `initialize` con
+   `Host: attacker.example` y `Origin: http://attacker.example`, obtuvo sesión válida y llegó a
+   `crear_producto` con la escritura habilitada. Loopback solo no alcanza: el navegador resuelve el
+   dominio del atacante a `127.0.0.1` y el pedido entra como si fuera local. Ahora el `Host` (y el
+   `Origin` cuando viene) se compara contra loopback y las direcciones de las interfaces propias;
+   lo que no está en la lista recibe **403** con log por stderr. Cero dependencias nuevas y el uso
+   en LAN sigue funcionando, porque las IP propias están en la lista.
+3. **Tres endurecimientos del mismo paso, más uno de honestidad en el log.** (a) Un cuerpo JSON
+   roto devolvía **413** por confundirse con el tope de tamaño: ahora es **400**, y 413 queda solo
+   para el tope. (b) Las sesiones no tenían tope ni expiración por inactividad: **32** y la que
+   sobra recibe **503**, porque sin tope un cliente que reintenta `initialize` en bucle crece la
+   memoria sin final. (c) `HOST_HTTP_DEFAULT` / `PUERTO_HTTP_DEFAULT` estaban duplicados entre
+   `config.ts` y `http-servidor.ts`: ahora hay una sola definición. (d) La línea «listo» nombra la
+   dirección real de bind además de la URL, porque con `0.0.0.0` la URL usable es loopback y
+   decir solo eso escondía que el servidor escuchaba en toda la red.
+4. **Dos mutaciones sobrevivían a la suite; ahora no.** Poner el host por defecto en `0.0.0.0` y
+   sacar el tope de 1 MiB pasaban los 59 tests. Los tests nuevos de loopback efectivo (la IP de red
+   no conecta) y de 413 las cazan. También se probaron M3 (sesión desconocida que se crea sola) y M7
+   (`Host` ajeno permitido): las dos cazadas. Las pruebas se corrieron en una copia en `/tmp`, no en
+   el worktree.
+5. **Evidencia:** suite **64/64** (5 tests nuevos), `tsc --noEmit` en 0, y las cuatro mutaciones
+   probadas con su rojo correspondiente.
+6. **Advisories que no se tocan ahora:** sin expiración por inactividad de sesiones (el tope alcanza
+   para un servidor local); un cliente no-navegador sin `Origin` se acepta a propósito; y el puerto
+   0 interno sigue siendo válido para tests aunque `MCP_HTTP_PORT=0` se rechace en la config de
+   operación.

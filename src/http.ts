@@ -14,10 +14,12 @@ async function principal(): Promise<void> {
   const servidor = await crearServidorHttp(config, http);
 
   // A stderr, igual que bajo stdio: el canal del protocolo nunca es el de los logs (S10).
+  // Se nombra la direccion real de bind, no solo la URL: con `0.0.0.0` la URL usable es
+  // loopback y decir solo eso escondería que el servidor escucha en toda la red.
   logInfo(
-    `listo (HTTP). ${servidor.url} · API ${config.apiUrl} · escritura ${
-      config.writeEnabled ? 'HABILITADA' : 'deshabilitada (solo lectura)'
-    }`,
+    `listo (HTTP). ${servidor.url} · escucha en ${http.host}:${servidor.puerto} · API ${
+      config.apiUrl
+    } · escritura ${config.writeEnabled ? 'HABILITADA' : 'deshabilitada (solo lectura)'}`,
   );
 
   if (http.host !== '127.0.0.1' && http.host !== 'localhost') {

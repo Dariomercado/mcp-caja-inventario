@@ -15,21 +15,26 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { networkInterfaces } from 'node:os';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
 import type { ClienteApi } from './api-client.ts';
-import type { Config } from './config.ts';
+import { HOST_HTTP_DEFAULT, PUERTO_HTTP_DEFAULT, type Config } from './config.ts';
 import { logError, logInfo } from './log.ts';
 import { crearServidor } from './server.ts';
 
 export const RUTA_MCP = '/mcp';
 
 const LIMITE_CUERPO_BYTES = 1_048_576;
-const HOST_DEFAULT = '127.0.0.1';
-const PUERTO_DEFAULT = 3001;
+
+/**
+ * Tope de sesiones vivas. Cada sesion monta un `McpServer` y no hay expiracion por inactividad,
+ * asi que sin tope un cliente que reintenta `initialize` en bucle crece la memoria sin final.
+ */
+const LIMITE_SESIONES = 32;
 
 export type OpcionesServidorHttp = {
   host?: string;
@@ -47,7 +52,47 @@ export type ServidorHttp = {
 
 type Sesion = { transporte: StreamableHTTPServerTransport; servidor: McpServer };
 
-class CuerpoInvalido extends Error {}
+class CuerpoDemasiadoGrande extends Error {}
+class CuerpoNoEsJson extends Error {}
+
+/**
+ * Defensa contra DNS rebinding: el navegador resuelve `attacker.example` a 127.0.0.1, el
+ * pedido llega a este servidor y viaja con `Host: attacker.example`. Comparar el `Host` (y el
+ * `Origin` cuando viene) contra las direcciones locales corta ese camino sin autenticacion
+ * propia. Las herramientas siguen siendo alcanzables solo desde un cliente local de verdad.
+ */
+function anfitrionesLocales(): Set<string> {
+  const nombres = new Set(['localhost', '127.0.0.1', '::1']);
+  for (const entradas of Object.values(networkInterfaces())) {
+    for (const entrada of entradas ?? []) {
+      nombres.add(entrada.address.toLowerCase());
+    }
+  }
+  return nombres;
+}
+
+/** `[::1]:3001`, `127.0.0.1:3001` y `127.0.0.1` tienen que quedar como el mismo host. */
+function hostSinPuerto(valor: string): string | undefined {
+  const limpio = valor.trim().toLowerCase();
+  if (limpio === '') return undefined;
+
+  if (limpio.startsWith('[')) {
+    const cierre = limpio.indexOf(']');
+    return cierre === -1 ? undefined : limpio.slice(1, cierre);
+  }
+
+  const corte = limpio.indexOf(':');
+  return corte === -1 ? limpio : limpio.slice(0, corte);
+}
+
+function hostDeOrigen(origen: string): string | undefined {
+  try {
+    const host = new URL(origen).hostname.toLowerCase();
+    return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  } catch {
+    return undefined;
+  }
+}
 
 function responderJson(res: ServerResponse, status: number, cuerpo: unknown, headers: Record<string, string> = {}): void {
   const texto = JSON.stringify(cuerpo);
@@ -77,7 +122,7 @@ async function leerCuerpo(req: IncomingMessage): Promise<unknown> {
     const trozo = Buffer.isBuffer(parte) ? parte : Buffer.from(parte as string);
     total += trozo.length;
     if (total > LIMITE_CUERPO_BYTES) {
-      throw new CuerpoInvalido(`el cuerpo pasa el tope de ${LIMITE_CUERPO_BYTES} bytes`);
+      throw new CuerpoDemasiadoGrande(`el cuerpo pasa el tope de ${LIMITE_CUERPO_BYTES} bytes`);
     }
     partes.push(trozo);
   }
@@ -86,7 +131,7 @@ async function leerCuerpo(req: IncomingMessage): Promise<unknown> {
   try {
     return JSON.parse(texto) as unknown;
   } catch {
-    throw new CuerpoInvalido('el cuerpo no es JSON');
+    throw new CuerpoNoEsJson('el cuerpo no es JSON valido');
   }
 }
 
@@ -95,8 +140,9 @@ export async function crearServidorHttp(
   opciones: OpcionesServidorHttp = {},
 ): Promise<ServidorHttp> {
   const sesiones = new Map<string, Sesion>();
-  const host = opciones.host ?? HOST_DEFAULT;
-  const puertoPedido = opciones.puerto ?? PUERTO_DEFAULT;
+  const host = opciones.host ?? HOST_HTTP_DEFAULT;
+  const puertoPedido = opciones.puerto ?? PUERTO_HTTP_DEFAULT;
+  const permitidos = anfitrionesLocales();
 
   /**
    * Sesion nueva: se crea solo ante un `initialize` valido. El transporte se guarda recien en
@@ -104,6 +150,12 @@ export async function crearServidorHttp(
    * sesion fantasma en el mapa.
    */
   const abrirSesion = async (req: IncomingMessage, res: ServerResponse, cuerpo: unknown): Promise<void> => {
+    if (sesiones.size >= LIMITE_SESIONES) {
+      logInfo(`pedido rechazado: ${LIMITE_SESIONES} sesiones abiertas, el tope del servidor`);
+      responderErrorJsonRpc(res, 503, -32000, 'Demasiadas sesiones abiertas: cerra alguna con DELETE.');
+      return;
+    }
+
     const transporte = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (idSesion) => {
@@ -126,9 +178,10 @@ export async function crearServidorHttp(
     try {
       cuerpo = await leerCuerpo(req);
     } catch (error) {
+      const grande = error instanceof CuerpoDemasiadoGrande;
       const detalle = error instanceof Error ? error.message : String(error);
       logInfo(`pedido rechazado: ${detalle}`);
-      responderErrorJsonRpc(res, 413, -32000, `Cuerpo invalido: ${detalle}`);
+      responderErrorJsonRpc(res, grande ? 413 : 400, -32000, `Cuerpo invalido: ${detalle}`);
       return;
     }
 
@@ -170,6 +223,16 @@ export async function crearServidorHttp(
     void (async () => {
       try {
         const ruta = new URL(req.url ?? '/', 'http://localhost').pathname;
+
+        const hostPedido = req.headers.host === undefined ? undefined : hostSinPuerto(req.headers.host);
+        const origen = req.headers.origin;
+        const origenHost = origen === undefined ? undefined : hostDeOrigen(origen);
+
+        if (hostPedido === undefined || !permitidos.has(hostPedido) || (origen !== undefined && (origenHost === undefined || !permitidos.has(origenHost)))) {
+          logInfo(`pedido rechazado: Host "${req.headers.host ?? 'ausente'}" u Origin "${origen ?? 'ausente'}" no es una direccion local`);
+          responderJson(res, 403, { error: 'Host u Origin no permitido' });
+          return;
+        }
 
         if (ruta !== RUTA_MCP) {
           responderJson(res, 404, { error: 'No encontrado' });

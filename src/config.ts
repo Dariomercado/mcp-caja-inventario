@@ -25,8 +25,8 @@ export type ConfigHttp = {
 };
 
 const TIMEOUT_DEFAULT_MS = 10_000;
-const HOST_HTTP_DEFAULT = '127.0.0.1';
-const PUERTO_HTTP_DEFAULT = 3001;
+export const HOST_HTTP_DEFAULT = '127.0.0.1';
+export const PUERTO_HTTP_DEFAULT = 3001;
 
 function textoRequerido(env: NodeJS.ProcessEnv, nombre: string): string {
   const valor = (env[nombre] ?? '').trim();

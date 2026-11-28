@@ -1,22 +1,29 @@
 /**
- * Test de socket del transporte `streamable HTTP` (S2, S11).
+ * Tests del transporte `streamable HTTP` (S2, S11).
  *
- * Es el unico test del repo que abre un socket. Habla con el cliente oficial del SDK en vez
- * de armar JSON-RPC a mano: lo que hay que probar es la interop y el registro compartido, no
- * el formato del frame. Si el cliente oficial no puede conversar con este servidor, el
- * transporte no sirve aunque los tests de tools pasen en memoria.
+ * Abren un socket real: es el unico lugar donde el protocolo MCP viaja por la red. No es el
+ * unico test del repo que escucha en un puerto — `api-client.test.ts` levanta un servidor
+ * efimero para probar el cliente HTTP — pero si el unico que ejercita el transporte.
+ *
+ * Habla con el cliente oficial del SDK en vez de armar JSON-RPC a mano: lo que hay que probar
+ * es la interop y el registro compartido, no el formato del frame. Si el cliente oficial no
+ * puede conversar con este servidor, el transporte no sirve aunque los tests de tools pasen en
+ * memoria.
  *
  * El puerto se pide efimero (0) para no chocar con nada de la maquina, y cada test cierra el
  * servidor y el cliente: un socket abierto deja el proceso de `node --test` colgado.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
+import { networkInterfaces } from 'node:os';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
+import type { ClienteApi } from './api-client.ts';
 import type { Config } from './config.ts';
-import { crearServidorHttp } from './http-servidor.ts';
+import { crearServidorHttp, RUTA_MCP, type OpcionesServidorHttp } from './http-servidor.ts';
 
 const CONFIG: Config = {
   apiUrl: 'http://127.0.0.1:9',
@@ -36,11 +43,61 @@ const LECTURA = [
   'reporte_ventas_por_dia',
 ];
 
+const INICIALIZAR = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'test-http', version: '0.0.0' },
+  },
+};
+
+/**
+ * Pedido crudo con `Host` a eleccion. `fetch` no deja pisar esa cabecera porque es «forbidden»
+ * en la spec, y justamente lo que hay que probar es que un `Host` ajeno no abre la puerta.
+ */
+function pedidoConHost(
+  puerto: number,
+  host: string,
+  extra: Record<string, string> = {},
+): Promise<{ status: number; cuerpo: string }> {
+  return new Promise((resolver, rechazar) => {
+    const pedido = request(
+      {
+        host: '127.0.0.1',
+        port: puerto,
+        path: RUTA_MCP,
+        method: 'POST',
+        headers: {
+          host,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...extra,
+        },
+      },
+      (respuesta) => {
+        let cuerpo = '';
+        respuesta.setEncoding('utf8');
+        respuesta.on('data', (trozo: string) => {
+          cuerpo += trozo;
+        });
+        respuesta.on('end', () => resolver({ status: respuesta.statusCode ?? 0, cuerpo }));
+      },
+    );
+
+    pedido.on('error', rechazar);
+    pedido.end(JSON.stringify(INICIALIZAR));
+  });
+}
+
 async function conCliente(
   config: Config,
   cuerpo: (cliente: Client, transporte: StreamableHTTPClientTransport) => Promise<void>,
+  opciones: OpcionesServidorHttp = {},
 ): Promise<void> {
-  const servidor = await crearServidorHttp(config, { puerto: 0 });
+  const servidor = await crearServidorHttp(config, { puerto: 0, ...opciones });
   try {
     const transporte = new StreamableHTTPClientTransport(new URL(servidor.url));
     const cliente = new Client({ name: 'test-http', version: '0.0.0' });
@@ -113,6 +170,113 @@ test('fuera de /mcp no se expone nada', async () => {
     const respuesta = await fetch(servidor.url.replace('/mcp', '/otra-ruta'));
 
     assert.equal(respuesta.status, 404);
+  } finally {
+    await servidor.cerrar();
+  }
+});
+
+test('con la escritura apagada, tools/call de una tool de escritura no llega a la API', async () => {
+  const llamadas: string[] = [];
+  const cliente = {
+    async pedir(metodo: string, ruta: string): Promise<never> {
+      llamadas.push(`${metodo} ${ruta}`);
+      throw new Error('con la escritura apagada ninguna tool puede salir a la red');
+    },
+  } as unknown as ClienteApi;
+
+  await conCliente(
+    CONFIG,
+    async (clienteMcp) => {
+      for (const nombre of ['crear_producto', 'actualizar_producto', 'ajustar_stock', 'registrar_venta']) {
+        const resultado = await clienteMcp.callTool({ name: nombre, arguments: {} });
+        assert.equal(resultado.isError, true, `${nombre} no puede existir con la escritura apagada`);
+      }
+    },
+    { cliente },
+  );
+
+  assert.deepEqual(llamadas, [], 'ninguna tool de escritura puede salir a la red');
+});
+
+test('un Host ajeno se rechaza con 403: DNS rebinding no alcanza las tools', async () => {
+  const servidor = await crearServidorHttp(CONFIG, { puerto: 0 });
+  try {
+    const ajeno = await pedidoConHost(servidor.puerto, 'attacker.example:3001');
+    assert.equal(ajeno.status, 403);
+
+    const origenAjeno = await pedidoConHost(servidor.puerto, `127.0.0.1:${servidor.puerto}`, {
+      origin: 'http://attacker.example',
+    });
+    assert.equal(origenAjeno.status, 403);
+
+    const local = await pedidoConHost(servidor.puerto, `127.0.0.1:${servidor.puerto}`);
+    assert.equal(local.status, 200, 'el cliente local de verdad tiene que pasar');
+  } finally {
+    await servidor.cerrar();
+  }
+});
+
+test('un cuerpo JSON roto es 400 y uno que pasa el tope es 413: no se confunden', async () => {
+  const servidor = await crearServidorHttp(CONFIG, { puerto: 0 });
+  try {
+    const roto = await fetch(servidor.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: '{ esto no es json',
+    });
+    assert.equal(roto.status, 400);
+
+    const enorme = await fetch(servidor.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ ...INICIALIZAR, relleno: 'a'.repeat(1_100_000) }),
+    });
+    assert.equal(enorme.status, 413);
+  } finally {
+    await servidor.cerrar();
+  }
+});
+
+test('por defecto escucha solo en loopback: la IP de la red no llega', async (t) => {
+  const interfaces = Object.values(networkInterfaces()).flat();
+  const ipDeRed = interfaces.find(
+    (entrada) => entrada !== undefined && entrada.family === 'IPv4' && !entrada.internal,
+  )?.address;
+
+  if (ipDeRed === undefined) {
+    t.skip('la maquina no tiene una interfaz IPv4 de red para probar');
+    return;
+  }
+
+  const servidor = await crearServidorHttp(CONFIG, { puerto: 0 });
+  try {
+    assert.ok(servidor.url.startsWith('http://127.0.0.1:'), `la URL reportada es ${servidor.url}`);
+    await assert.rejects(
+      fetch(`http://${ipDeRed}:${servidor.puerto}${RUTA_MCP}`, { signal: AbortSignal.timeout(3_000) }),
+      'escuchar en loopback por defecto significa que la IP de la red no puede conectarse',
+    );
+  } finally {
+    await servidor.cerrar();
+  }
+});
+
+test('las sesiones tienen tope: la que sobra recibe 503 en vez de crecer sin final', async () => {
+  const servidor = await crearServidorHttp(CONFIG, { puerto: 0 });
+  try {
+    const abrir = async (): Promise<number> => {
+      const respuesta = await fetch(servidor.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify(INICIALIZAR),
+      });
+      return respuesta.status;
+    };
+
+    for (let indice = 0; indice < 32; indice += 1) {
+      assert.equal(await abrir(), 200, `la sesion ${indice + 1} tiene que abrirse`);
+    }
+
+    assert.equal(await abrir(), 503, 'la sesion 33 tiene que rebotar con 503');
   } finally {
     await servidor.cerrar();
   }
