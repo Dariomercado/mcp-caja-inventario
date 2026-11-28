@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/stdio.ts",
+    "start:http": "node src/http.ts",
     "demo": "node scripts/demo.ts",
     "contrato:actualizar": "node scripts/actualizar-contrato.ts",
     "test": "node --test \"src/**/*.test.ts\"",

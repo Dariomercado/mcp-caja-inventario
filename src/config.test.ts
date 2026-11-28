@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { cargarConfig } from './config.ts';
+import { cargarConfig, cargarConfigHttp } from './config.ts';
 
 const base = { CAJA_API_URL: 'https://caja.example/api/v1', CAJA_API_TOKEN: 'cji_de_prueba' };
 
@@ -32,6 +32,25 @@ test('rechaza una URL base que no sea http o https', () => {
 test('el timeout tiene default y acepta un valor explicito', () => {
   assert.equal(cargarConfig(base).timeoutMs, 10_000);
   assert.equal(cargarConfig({ ...base, CAJA_API_TIMEOUT_MS: '2500' }).timeoutMs, 2_500);
+});
+
+test('el transporte HTTP escucha en loopback por defecto, no en todas las interfaces', () => {
+  const http = cargarConfigHttp({});
+
+  assert.equal(http.host, '127.0.0.1');
+  assert.equal(http.puerto, 3001);
+});
+
+test('un puerto HTTP invalido aborta en vez de escuchar donde sea', () => {
+  assert.throws(() => cargarConfigHttp({ MCP_HTTP_PORT: '0' }), /MCP_HTTP_PORT/);
+  assert.throws(() => cargarConfigHttp({ MCP_HTTP_PORT: 'abc' }), /MCP_HTTP_PORT/);
+  assert.throws(() => cargarConfigHttp({ MCP_HTTP_PORT: '70000' }), /MCP_HTTP_PORT/);
+});
+
+test('el host HTTP no acepta esquema, puerto ni ruta: es un host, no una URL', () => {
+  assert.throws(() => cargarConfigHttp({ MCP_HTTP_HOST: 'http://0.0.0.0' }), /MCP_HTTP_HOST/);
+  assert.throws(() => cargarConfigHttp({ MCP_HTTP_HOST: '0.0.0.0:3001' }), /MCP_HTTP_HOST/);
+  assert.equal(cargarConfigHttp({ MCP_HTTP_HOST: '0.0.0.0' }).host, '0.0.0.0');
 });
 
 test('rechaza un timeout que no sea un entero positivo', () => {
