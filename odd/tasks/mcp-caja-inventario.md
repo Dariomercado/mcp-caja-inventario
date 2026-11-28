@@ -152,3 +152,36 @@ emite recién para T6. Para la demo de escritura alcanza un token de solo lectur
 `registrar_venta` necesita `productos:read`, y el `confirmar: true` con ese token devuelve 403 —que
 es justamente la guarda que hay que mostrar— sin mover stock de producción. Una escritura real se
 demuestra contra el Docker local, no contra el deploy.
+
+**L17** — T5 cerrado: transporte `streamable HTTP` con sesiones, sobre el mismo registro (S2).
+
+1. **El registro no se duplica.** Cada sesión monta un `McpServer` con `crearServidor()`, la misma
+   costura de T1/T2/T4. `http-servidor.ts` decide transporte; si registrara tools, el gate de S7
+   tendría dos puertas que mantener sincronizadas. El test lo pina por comportamiento: con la
+   escritura apagada `tools/list` devuelve 7 herramientas, con `MCP_WRITE_ENABLED=1` devuelve 11 —
+   el mismo registro en dos configuraciones, no dos listas.
+2. **Sesiones de verdad, y fallan cerrado.** El `sessionId` lo genera el servidor (`randomUUID`) y
+   se guarda recién en `onsessioninitialized`, así que un `initialize` que falla a mitad de camino
+   no deja una sesión fantasma en el mapa. Un `POST` sin `initialize` y sin sesión es **400**; una
+   sesión desconocida es **404**, no se le crea una nueva: crearla convertiría a un cliente
+   desincronizado en un cliente autorizado. `GET` (SSE) y `DELETE` (cierre) exigen sesión viva, y
+   el `onclose` del transporte limpia la entrada.
+3. **Loopback por defecto, exponerlo es una decisión.** El servidor guarda el token de la API (S6)
+   y no tiene autenticación propia, así que escuchar en todas las interfaces repartiría las tools de
+   escritura a cualquiera que llegue a la red. `MCP_HTTP_HOST` es un host, no una URL (rechaza
+   `://` y `host:puerto`, que harían fallar `listen` con un error del sistema que no nombra la
+   variable), y arrancar fuera de loopback imprime un aviso por stderr.
+4. **El cuerpo se lee en casa, con tope de 1 MiB.** Leerlo nosotros permite responder 413 antes de
+   gastar memoria y decidir si el pedido es `initialize` antes de buscar la sesión. Fuera de `/mcp`
+   es 404; un verbo que el protocolo no usa es 405 con `Allow: GET, POST, DELETE` explícito.
+5. **La config del transporte vive aparte de `Config`.** `cargarConfigHttp()` valida
+   `MCP_HTTP_PORT` (entero 1-65535: `0` se rechaza aunque internamente signifique «efímero») y
+   `MCP_HTTP_HOST`. Un error de tipeo en el puerto no puede impedir que arranque `stdio`, que no usa
+   puertos.
+6. **El test de socket es el único del repo (S11) y usa el cliente oficial del SDK**, no JSON-RPC
+   armado a mano: lo que hay que probar es la interop. Si el cliente oficial no conversa con este
+   servidor, el transporte no sirve aunque los tests de tools pasen en memoria.
+7. **Evidencia:** suite **59/59** (8 nuevos: 5 de socket, 3 de config HTTP), `tsc --noEmit` en 0, y
+   ensayo real del entry point (`npm run start:http` + `curl`): `initialize` devuelve `200` con
+   `mcp-session-id` y el `serverInfo` de `caja-inventario`, **stdout en 0 bytes** y los diagnósticos
+   por stderr.
