@@ -246,3 +246,27 @@ uno preexistente que la documentación daba por bueno.
    revocado en L14 y desde entonces cambió el transporte HTTP. Para cerrar T6 hace falta emitir
    un token de solo lectura y correr `npm run demo`; el transcript va al log. **No se emite desde
    acá**: emitir escribe en la base de producción y la acción es del humano.
+
+**L20** — T6 cerrado: evidencia real contra el deploy (2026-11-28).
+
+1. **Token de la corrida.** `demo-mcp`, prefijo `cji_ZZBeUu5H`, scopes `productos:read`,
+   `ventas:read`, `reportes:read`, cupo 5/min, vence `2026-11-29T05:15:35Z`. Se emitió con
+   `--si-produccion` porque el `.env` de `caja-inventario` apunta a la base de producción
+   (`emitir-token.ts:82` lo exige). El valor **nunca pasó por el chat**: un script lo extrajo a
+   `~/.secrets/caja-token` con permisos `600` y redactó el token de la salida impresa. `--dias=1`
+   en vez de `0`, para que venza solo si nos olvidamos de revocarlo.
+2. **Lo que se vio.** Siete herramientas publicadas (el gate apagado se lee en el stderr del
+   servidor), tres lecturas reales contra `https://caja-inventario-sage.vercel.app/api/v1`, y las
+   dos fechas inválidas rechazadas **sin salir a la red**.
+3. **La aritmética cierra sola.** `reporte_caja` del 2026-11-28 devolvió `granTotalCentavos:
+   620000` con `granTotalFormateado: "$ 6.200,00"` y un pago en `EFECTIVO` — que es exactamente el
+   precio de «Café molido 500g» de la misma corrida. El modelo no sumó nada: el servidor devolvió
+   el entero y su formato (`presentacion.ts`).
+4. **El transcript muestra la deuda de L15 sin adornos.** Las dos fechas inválidas vuelven como
+   `MCP error -32602: Input validation error: Invalid arguments for tool reporte_caja: ...`. El
+   contenido es correcto y accionable; la envoltura sigue siendo ruido de protocolo.
+5. **La paginación por cursor del README es verificable.** `listar_productos` devolvió
+   `siguienteCursor`, no una promesa: el README documenta lo que la respuesta trae.
+6. **T6 cerrado:** README (`883829d`), guion de demo (ya existía, `scripts/demo.ts`) y evidencia de
+   hoy. Con esto quedan T1-T6 completos. El token de la corrida vence solo mañana; revocarlo es lo
+   correcto pero no urgente.
