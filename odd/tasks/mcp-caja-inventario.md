@@ -226,3 +226,23 @@ uno preexistente que la documentación daba por bueno.
    para un servidor local); un cliente no-navegador sin `Origin` se acepta a propósito; y el puerto
    0 interno sigue siendo válido para tests aunque `MCP_HTTP_PORT=0` se rechace en la config de
    operación.
+
+**L19** — T6 a medias: README escrito y verificado; falta la corrida de evidencia con token.
+
+1. **`README.md` (200 líneas, commit `883829d`).** No existía. Lo redactó un worker con una ficha
+   de hechos cerrada y lo verifiqué contra el código, afirmación por afirmación: los once tools y
+   sus scopes, los tres hints (los siete de lectura salen de `lectura()` en
+   `definiciones.ts:71`, los cuatro de escritura los declaran a mano), `cursor`,
+   `cantidadVendida`, `ENTRADA`/`SALIDA`/`AJUSTE`, los argumentos de `registrar_venta`, la clave
+   `<campo>Formateado`, el `randomUUID()` de `Idempotency-Key` y los códigos 401/403/404/429.
+2. **El README declara lo que falta, no lo esconde.** Sección «Qué no está hecho»: S11
+   incumplido, sin auth propia, sesiones sin expiración por inactividad, `Origin` ausente
+   aceptado, sin paquete publicado y la envoltura `-32602` de L15.
+3. **La verificación de los números es mía, no del worker.** Él no corrió la suite; yo sí:
+   64/64 y `tsc --noEmit` en 0 después de escribir el README (el README no toca código, pero el
+   número que publica tiene que estar medido).
+4. **Falta la evidencia con corrida nueva.** `scripts/demo.ts` ya existía y no cambió. La
+   evidencia de L13 es válida para el camino stdio, pero el token con el que se corrió fue
+   revocado en L14 y desde entonces cambió el transporte HTTP. Para cerrar T6 hace falta emitir
+   un token de solo lectura y correr `npm run demo`; el transcript va al log. **No se emite desde
+   acá**: emitir escribe en la base de producción y la acción es del humano.
