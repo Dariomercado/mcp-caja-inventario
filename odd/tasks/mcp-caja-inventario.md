@@ -349,5 +349,6 @@ esos avisos eran defectos de verdad.
 3. **CI (`.github/workflows/ci.yml`).** `npm ci` + `npm run typecheck` + `npm test` sobre Node 24 en
    push a `main` y en pull requests, con concurrencia que cancela la corrida vieja. Los 69 tests no
    corrían en ningún lado que no fuera esta máquina; el workflow es también la prueba de que el repo
-   se instala desde cero. No necesita secretos: la suite usa el cliente falso y puertos efímeros, no
+   se instala y corre desde un checkout limpio (con `cache: npm`, la instalación es en frío la primera
+   corrida y con caché las siguientes — `R3-003` de la review). No necesita secretos: la suite usa el cliente falso y puertos efímeros, no
    toca el deploy.

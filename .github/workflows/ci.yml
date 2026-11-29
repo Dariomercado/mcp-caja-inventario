@@ -12,6 +12,9 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    # Los tests abren sockets reales: un cuelgue tiene que fallar rapido, no comerse el limite
+    # de seis horas del runner.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
