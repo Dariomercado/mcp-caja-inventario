@@ -352,3 +352,22 @@ esos avisos eran defectos de verdad.
    se instala y corre desde un checkout limpio (con `cache: npm`, la instalación es en frío la primera
    corrida y con caché las siguientes — `R3-003` de la review). No necesita secretos: la suite usa el cliente falso y puertos efímeros, no
    toca el deploy.
+
+**L24** — Cierre de los dos hallazgos abiertos de la review de L23 (`R4-001` y `R3-001`).
+
+1. **`R4-001`: el flush tenía techo cero.** Al esperar el drenaje de stderr sin límite, un pipe que
+   nunca completa el callback convertía un apagado fallido y acotado en un proceso colgado —
+   cambiaba un diagnóstico truncado por un cuelgue. `salidaTrasFlush` ahora arma un respaldo de
+   **250 ms con `unref()`** y aplica el código de salida **una sola vez**: si el flush llega primero,
+   el respaldo no hace nada; si no llega, se sale igual.
+2. **`R3-001`: el enganche no lo probaba nadie.** `http.ts` no se puede importar sin levantar un
+   servidor, así que dos señales apuntando a un mismo cierre era invisible para la suite. El enganche
+   se mudó a `engancharSenales(servidor, { salir, diagnostico, senales })` en `apagado.ts`, con la
+   fuente de señales inyectable. Los tests prueban que SIGINT y SIGTERM llegan al mismo cierre, que
+   la segunda señal no cierra dos veces, y que un cierre sucio informa su motivo y sale con `1`.
+3. **Evidencia:** suite **75/75** (4 nuevos), `tsc --noEmit` en 0, y cuatro mutaciones cazadas:
+   sin respaldo, sin la guarda de una sola salida, sin enganchar SIGTERM y sin idempotencia. Las
+   cuatro ponen la suite en rojo, que es lo que faltaba antes.
+4. **Lo que sigue sin cubrirse:** nadie ejecuta el proceso real con una señal. La lógica del enganche
+   está probada con un doble, no con el `process.once` real de Node; el único camino que probaría eso
+   es un test que lance el entry point y mate el proceso, fuera del estilo actual de la suite.
