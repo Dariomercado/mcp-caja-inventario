@@ -1,5 +1,7 @@
 # mcp-caja-inventario
 
+[![CI](https://github.com/Dariomercado/mcp-caja-inventario/actions/workflows/ci.yml/badge.svg)](https://github.com/Dariomercado/mcp-caja-inventario/actions/workflows/ci.yml)
+
 Servidor [MCP](https://modelcontextprotocol.io) que expone la API pública de
 `caja-inventario` como herramientas para cualquier cliente MCP (Pi, Claude Desktop, Cursor).
 No es un notebook ni un demo descartable: es un proceso Node que un cliente real lanza y
