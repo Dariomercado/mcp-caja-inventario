@@ -169,6 +169,8 @@ test('una fecha que no existe se rechaza antes de salir a la red', async () => {
     const resultado = await client.callTool({ name: 'reporte_caja', arguments: { fecha: '2026-02-30' } });
     assert.equal((resultado as { isError?: boolean }).isError, true);
     assert.equal(pedidos.length, 0, 'no deberia haber llamado a la API');
+    // El mensaje es lo unico que el modelo ve: tiene que decir por que fallo, no solo que fallo.
+    assert.match(textoDe(resultado), /no es una fecha del calendario real/);
   } finally {
     await cerrar();
   }

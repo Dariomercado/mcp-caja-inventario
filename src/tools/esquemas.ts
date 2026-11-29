@@ -7,11 +7,11 @@ import { z } from 'zod';
  */
 export const fechaISO = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'formato YYYY-MM-DD')
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'formato YYYY-MM-DD, por ejemplo 2026-11-28')
   .refine((valor) => {
     const fecha = new Date(`${valor}T00:00:00Z`);
     return !Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === valor;
-  }, 'no es una fecha del calendario');
+  }, 'no es una fecha del calendario real (2026-02-30 no existe)');
 
 export const limite = (maximo: number) =>
   z.coerce
