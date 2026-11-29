@@ -280,8 +280,10 @@ de cerrar, no de una review. Dos cambios, dos commits.
    `Promise.allSettled` intenta **todas**, el listener se cierra igual y los fallos se informan
    juntos. El entry point (`http.ts`) sale con `1` y el motivo por stderr en vez de morir callado.
    El test abre dos sesiones, rompe `McpServer.prototype.close` a propósito y verifica tres cosas:
-   el conteo del error, que se intentaron **dos** cierres y que el `fetch` posterior falla porque el
-   listener quedó cerrado.
+   el conteo del error, que se intentaron **dos** cierres y que el puerto quedó libre. **(corregido en
+   L22.2)**: la primera versión comprobaba el puerto con un `fetch`, que reusa el socket keep-alive
+   que `closeAllConnections()` ya destruyó y por eso rechaza aunque el listener siga escuchando; esa
+   aserción era vacía.
 2. **Los mensajes de fecha no explicaban el rechazo (`b7bb018`, deuda de L15).** `formato YYYY-MM-DD`
    no dice cómo se ve una fecha válida y `no es una fecha del calendario` no dice qué tiene de malo
    `2026-02-30`. Ahora nombran un ejemplo y el fallo concreto. El test que ya rechazaba `2026-02-30`
@@ -290,7 +292,39 @@ de cerrar, no de una review. Dos cambios, dos commits.
 4. **Lo que NO se tocó, para no confundir cobertura con deuda saldada:** la envoltura
    `MCP error -32602: Input validation error: …` sigue ahí (se mejoró el contenido, no el sobre), y
    S11 sigue incumplido por `api-client.test.ts`. El README ya declara ambas.
-5. **Riesgo: item 3.** El código de salida ante un apagado fallido pasa de `0` a `1`, y eso es
-   contrato para quien supervise el proceso: un supervisor que solo mira el exit code ahora distingue
-   el cierre sucio del limpio. Es el cambio buscado, pero cambia comportamiento observable que no
-   estaba declarado en ninguna spec.
+5. **Riesgo: item 3.** El apagado fallido es contrato para quien supervise el proceso: qué sale
+   por stderr y si el puerto queda libre. **(corregido en L22.3)**: el «de `0` a `1`» era falso —el
+   baseline ya salía `1`, por un unhandled rejection—; lo que cambia es que el motivo se nombra y el
+   puerto se libera.
+
+**L22** — Verificación independiente de L21 (`gentle-ai-verify`, sobre `4fbe370..b7bb018`): el código
+estaba bien y **dos afirmaciones mías eran falsas**, más tres huecos de suite. La review nativa de ese
+mismo rango había aprobado con cuatro hallazgos no bloqueantes; el verificador encontró que dos de
+esos avisos eran defectos de verdad.
+
+1. **El cierre funciona, medido contra el baseline.** Sonda con dos sesiones y la primera `close()`
+   rota: baseline `32f0d1c` → `close() llamados = 1`, segunda sesión **no** cerrada, puerto **abierto**;
+   candidato → `close() llamados = 2`, segunda cerrada de verdad, puerto `ECONNREFUSED`. El bug que
+   motivó L21.1 es real y está arreglado.
+2. **L21.1b era falso: la aserción del puerto era vacía.** Mutación que borra `servidorHttp.close()`
+   (puerto queda escuchando): la suite daba **65/65 verde**. El `fetch` final reusa el socket
+   keep-alive que `closeAllConnections()` mató, así que rechaza igual, y `assert.rejects(p, 'texto')`
+   toma el string como *mensaje*, no como matcher: cualquier rechazo pasa. Corregido con dos tests en
+   `src/http.test.ts` — una conexión **nueva** con `node:net` que exige `ECONNREFUSED`, y una prueba de
+   que la sesión que no falló **se cierra de verdad** y no solo se intenta. Con la mutación de
+   `servidorHttp.close()` el test nuevo falla (`actual: undefined`).
+3. **L21.5 era falso: el código de salida no cambió.** El baseline también salía `1`, por un unhandled
+   rejection sin nombre; lo que cambia es el diagnóstico (`ERROR el apagado no termino limpio — …`) y
+   que el puerto queda libre en vez de tomado. Además el camino del exit code **no tenía cobertura**:
+   ningún test importaba ni lanzaba `src/http.ts`. Corregido moviendo la decisión a `src/apagado.ts`
+   (`apagarAlSalir(servidor, salir, diagnostico)`), que `http.ts` engancha a `process.exit` y `logError`,
+   con `src/apagado.test.ts` propio: cierre limpio → `0` sin diagnósticos; cierre sucio → `1` y el error
+   entero. Revertir `salir(1)` a `salir(0)` lo pone en rojo.
+4. **L21.2 estaba pinneado a medias.** Sacar `, por ejemplo 2026-11-28` dejaba la suite verde. Test
+   nuevo con `fecha: "2026-11"` (formato roto) que exige el ejemplo.
+5. **Deuda declarada y no tocada:** la envoltura `-32602` (L15) sigue; S11 sigue incumplido; y el
+   mensaje de calendario nombra `2026-02-30` como ejemplo aunque la entrada haya sido otra fecha —
+   cosmético, el modelo igual entiende el rechazo.
+6. **Estado:** suite **69/69** (4 nuevos), `tsc --noEmit` en 0. Riesgo: **ninguno**. Las tres
+   mutaciones que antes pasaban ahora fallan, y el único cambio observable de contrato —qué dice el
+   stderr y que el puerto quede libre— quedó pinneado.
