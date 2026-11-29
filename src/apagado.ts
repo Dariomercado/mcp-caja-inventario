@@ -87,9 +87,12 @@ const RESPALDO_POR_DEFECTO: Respaldo = {
   programar: (accion, ms) => setTimeout(accion, ms),
 };
 
+/** Las dos senales que se atienden. Cualquier otro nombre es error de compilacion. */
+export type Senal = 'SIGINT' | 'SIGTERM';
+
 /** Lo minimo de un emisor de senales: el proceso real y un doble en los tests. */
 export type FuenteSenales = {
-  once(evento: string, escucha: () => void): unknown;
+  once(evento: Senal, escucha: () => void): unknown;
 };
 
 /**

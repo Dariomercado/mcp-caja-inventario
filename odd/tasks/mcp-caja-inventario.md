@@ -371,3 +371,7 @@ esos avisos eran defectos de verdad.
 4. **Lo que sigue sin cubrirse:** nadie ejecuta el proceso real con una señal. La lógica del enganche
    está probada con un doble, no con el `process.once` real de Node; el único camino que probaría eso
    es un test que lance el entry point y mate el proceso, fuera del estilo actual de la suite.
+   **Mitigado el 2026-11-29:** `FuenteSenales.once` ya no acepta `string` sino `Senal`, o sea
+   `'SIGINT' | 'SIGTERM'`. Un nombre mal escrito pasa de manejador que nunca se dispara a error de
+   compilación (`TS2345`, comprobado cambiando `'SIGTERM'` por `'SIGTERM '`). Sigue sin probarse el
+   `process.once` real; lo que se cierra es el modo de falla silencioso.
