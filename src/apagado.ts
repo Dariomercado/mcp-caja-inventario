@@ -30,3 +30,28 @@ export async function apagarAlSalir(
     salir(1);
   }
 }
+
+/**
+ * Envuelve el apagado para que dos senales no lo disparen dos veces.
+ *
+ * `process.once` protege de la señal repetida, no de dos señales distintas: un Ctrl+C seguido
+ * del SIGTERM del supervisor dispara dos apagados concurrentes sobre el mismo servidor, y el
+ * segundo puede clasificar como sucio un apagado que iba limpio. Aca el segundo llamado espera
+ * al primero y devuelve la misma promesa.
+ */
+export function apagadoUnico(apagar: () => Promise<void>): () => Promise<void> {
+  let enCurso: Promise<void> | undefined;
+  return () => (enCurso ??= apagar());
+}
+
+/**
+ * Retrasa la salida hasta que el diagnostico salio del buffer.
+ *
+ * `process.exit` no espera a que stderr drene: con stderr conectado a un pipe (supervisor,
+ * systemd, contenedor) el codigo de salida llega y el motivo se pierde, justo en el caso para
+ * el que existe. `esperarFlush` entrega el callback de una escritura que se completa despues de
+ * las anteriores; en el servidor real es una escritura vacia en stderr.
+ */
+export function salidaTrasFlush(esperarFlush: (listo: () => void) => void, salir: Salida): Salida {
+  return (codigo) => esperarFlush(() => salir(codigo));
+}
