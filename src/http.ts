@@ -29,8 +29,15 @@ async function principal(): Promise<void> {
   }
 
   const cerrar = async (): Promise<void> => {
-    await servidor.cerrar();
-    process.exit(0);
+    try {
+      await servidor.cerrar();
+      process.exit(0);
+    } catch (error) {
+      // Un cierre a medias tiene que salir con codigo distinto de 0 y decir por que: si no,
+      // el operador ve el proceso morir sin saber que quedo abierto.
+      logError('el apagado no termino limpio', error);
+      process.exit(1);
+    }
   };
   process.once('SIGINT', cerrar);
   process.once('SIGTERM', cerrar);

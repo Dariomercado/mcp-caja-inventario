@@ -20,6 +20,7 @@ import { networkInterfaces } from 'node:os';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import type { ClienteApi } from './api-client.ts';
 import type { Config } from './config.ts';
@@ -90,6 +91,19 @@ function pedidoConHost(
     pedido.on('error', rechazar);
     pedido.end(JSON.stringify(INICIALIZAR));
   });
+}
+
+async function abrirSesion(url: string): Promise<string> {
+  const respuesta = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify(INICIALIZAR),
+  });
+
+  const idSesion = respuesta.headers.get('mcp-session-id');
+  assert.equal(respuesta.status, 200);
+  assert.ok(idSesion, 'el initialize tiene que devolver un id de sesion');
+  return idSesion;
 }
 
 async function conCliente(
@@ -280,4 +294,31 @@ test('las sesiones tienen tope: la que sobra recibe 503 en vez de crecer sin fin
   } finally {
     await servidor.cerrar();
   }
+});
+
+test('si una sesion no cierra, las demas y el puerto se cierran igual', async () => {
+  const servidor = await crearServidorHttp(CONFIG, { puerto: 0 });
+  const cierreOriginal = McpServer.prototype.close;
+  let intentos = 0;
+
+  try {
+    await abrirSesion(servidor.url);
+    await abrirSesion(servidor.url);
+
+    McpServer.prototype.close = (async (): Promise<void> => {
+      intentos += 1;
+      throw new Error('close roto a proposito');
+    }) as typeof cierreOriginal;
+
+    // El error se informa, no se traga: quien apaga tiene que saber que quedo algo abierto.
+    await assert.rejects(servidor.cerrar(), /no termino limpio \(2\)/);
+  } finally {
+    McpServer.prototype.close = cierreOriginal;
+  }
+
+  assert.equal(intentos, 2, 'una sesion que falla no puede impedir el intento de la otra');
+  await assert.rejects(
+    fetch(servidor.url, { signal: AbortSignal.timeout(2_000) }),
+    'aunque una sesion falle, el listener tiene que quedar cerrado',
+  );
 });

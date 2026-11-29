@@ -283,16 +283,37 @@ export async function crearServidorHttp(
     url: `http://${hostVisible}:${puerto}${RUTA_MCP}`,
     puerto,
     cerrar: async (): Promise<void> => {
-      for (const sesion of sesiones.values()) {
-        await sesion.servidor.close();
+      // Un cierre que falla no puede dejar al resto de las sesiones abiertas ni saltarse el
+      // cierre del listener: se intentan todas, se juntan los errores y recien despues se
+      // informa. Con un `for ... await` el primer rechazo abandonaba el apagado a la mitad.
+      const fallos: unknown[] = [];
+      const cierres = await Promise.allSettled(
+        [...sesiones.values()].map((sesion) => sesion.servidor.close()),
+      );
+      for (const cierre of cierres) {
+        if (cierre.status === 'rejected') {
+          logError('una sesion no se cerro limpio', cierre.reason);
+          fallos.push(cierre.reason);
+        }
       }
       sesiones.clear();
 
       // Un SSE abierto mantiene la conexion viva y `close()` esperaria para siempre.
       servidorHttp.closeAllConnections();
-      await new Promise<void>((resolver, rechazar) => {
-        servidorHttp.close((error) => (error ? rechazar(error) : resolver()));
-      });
+      try {
+        await new Promise<void>((resolver, rechazar) => {
+          servidorHttp.close((error) => (error ? rechazar(error) : resolver()));
+        });
+      } catch (error) {
+        fallos.push(error);
+      }
+
+      if (fallos.length > 0) {
+        const detalle = fallos
+          .map((fallo) => (fallo instanceof Error ? `${fallo.name}: ${fallo.message}` : String(fallo)))
+          .join('; ');
+        throw new Error(`el cierre no termino limpio (${fallos.length}): ${detalle}`);
+      }
     },
   };
 }
