@@ -50,7 +50,9 @@ reusa en sus reintentos internos. Nunca la genera el modelo.
 `console.log`, ni salida de librería puede ir a stdout. Todo diagnóstico va a stderr.
 
 **S11** — `[derivado]` Los tests de tools no levantan un proceso: usan el par de transporte en
-memoria del SDK. El único test que abre un socket es el de `streamable HTTP`.
+memoria del SDK. Dos archivos sí abren un socket, y cada uno porque lo que prueba es la red:
+`http.test.ts` ejercita el transporte `streamable HTTP` real, y `api-client.test.ts` prueba el
+cliente HTTP contra un servidor real en vez de contra un mock.
 
 ## Tasks
 
@@ -328,3 +330,24 @@ esos avisos eran defectos de verdad.
 6. **Estado:** suite **69/69** (4 nuevos), `tsc --noEmit` en 0. Riesgo: **ninguno**. Las tres
    mutaciones que antes pasaban ahora fallan, y el único cambio observable de contrato —qué dice el
    stderr y que el puerto quede libre— quedó pinneado.
+
+**L23** — Cierre de la deuda declarada, sin cambios de código: la spec, el README y la entrega.
+
+1. **S11 corregida, porque era una spec derivada y no una cita.** La cláusula «el único test que
+   abre un socket es el de `streamable HTTP`» era falsa desde `c28a18e` —mucho antes de que existiera
+   el transporte— y hasta ahora se leía como un FAIL permanente, como si el código estuviera mal
+   cuando el que estaba mal era el texto. Las specs `[derivado]` son decisiones nuestras y se
+   corrigen cuando la realidad las desmiente; las citadas (S1-S4) no se tocan. S11 ahora dice lo que
+   el código hace: los tests de tools no levantan procesos, y los dos que abren socket lo hacen
+   porque lo que prueban es la red.
+2. **El README deja de declarar un incumplimiento que ya no existe** (misma sección «Qué no está
+   hecho», que sigue siendo honesta) y suma la sección que faltaba: cómo se registra el servidor en
+   un cliente, con la forma `mcpServers` que Pi, Claude Desktop y Cursor comparten, ruta absoluta del
+   entry point, credenciales en `env` y no en `args` —los argumentos se ven en `ps`—, el nombre
+   `mcp__caja-inventario__<tool>` en Pi, 7 vs 11 herramientas según el gate, y la variante `url` para
+   el transporte HTTP.
+3. **CI (`.github/workflows/ci.yml`).** `npm ci` + `npm run typecheck` + `npm test` sobre Node 24 en
+   push a `main` y en pull requests, con concurrencia que cancela la corrida vieja. Los 69 tests no
+   corrían en ningún lado que no fuera esta máquina; el workflow es también la prueba de que el repo
+   se instala desde cero. No necesita secretos: la suite usa el cliente falso y puertos efímeros, no
+   toca el deploy.

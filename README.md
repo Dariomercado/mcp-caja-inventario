@@ -135,6 +135,44 @@ reusa el `mcp-session-id` que devuelve el servidor.
 | `npm test` | `node --test "src/**/*.test.ts"`. |
 | `npm run typecheck` | `tsc --noEmit`. |
 
+## Cómo conectarlo a un cliente
+
+El servidor se registra como cualquier MCP local: el cliente lo lanza por stdio y le pasa el
+entorno. `command` + `args` apuntan al entry point del checkout, así que la ruta va **absoluta**;
+las credenciales van en `env`, nunca en `args`, porque los argumentos se ven en `ps`.
+
+Pi lee `~/.pi/agent/mcp.json` (usuario) o `.pi/mcp.json` (proyecto, después de confiar en el
+proyecto); Claude Desktop usa `claude_desktop_config.json` y Cursor `.cursor/mcp.json`. Los tres
+comparten la misma forma:
+
+```json
+{
+  "mcpServers": {
+    "caja-inventario": {
+      "command": "node",
+      "args": ["/ruta/absoluta/a/mcp-caja-inventario/src/stdio.ts"],
+      "env": {
+        "CAJA_API_URL": "https://caja-inventario-sage.vercel.app/api/v1",
+        "CAJA_API_TOKEN": "cji_..."
+      }
+    }
+  }
+}
+```
+
+En Pi las herramientas aparecen como `mcp__caja-inventario__listar_productos`. Sin
+`MCP_WRITE_ENABLED` se publican 7; con `MCP_WRITE_ENABLED=1`, 11.
+
+Si el cliente habla HTTP en vez de lanzar un proceso, levantá `npm run start:http` y apuntalo a la
+URL del transporte:
+
+```json
+{ "mcpServers": { "caja-inventario": { "url": "http://127.0.0.1:3001/mcp" } } }
+```
+
+El transporte HTTP no tiene autenticación propia (ver [Qué no está hecho](#qué-no-está-hecho)):
+escucha en loopback y lo que lo expone es una decisión explícita de quien lo corre.
+
 ## Demo
 
 `npm run demo` necesita `CAJA_API_TOKEN` en el entorno y arranca el servidor por stdio de
@@ -164,10 +202,10 @@ Evidencia actual: **64/64 tests** y `tsc --noEmit` en 0.
 
 ## Qué no está hecho
 
-- **S11 no se cumple.** La cláusula «el único test que abre un socket es el de streamable HTTP»
-  es falsa: `src/api-client.test.ts` levanta un servidor HTTP real (`createServer` +
-  `listen(0)`) desde antes de que existiera el transporte, y tiene razón en hacerlo, porque
-  prueba el cliente HTTP de verdad. Queda como discrepancia de spec registrada, no como logro.
+- **Dos tests abren sockets.** `src/http.test.ts` porque lo que prueba es el transporte real, y
+  `src/api-client.test.ts` porque prueba el cliente HTTP contra un servidor real y no contra un
+  mock. La spec (S11) declara los dos y el motivo de cada uno; la versión anterior decía «el único
+  test que abre un socket», falso desde antes de que existiera el transporte.
 - **No hay autenticación propia.** El token de la API es la única barrera, y el default en
   loopback más la validación de `Host`/`Origin` son la defensa de red. Exponerlo en todas las
   interfaces es una decisión explícita de quien lo corre, no un default.
