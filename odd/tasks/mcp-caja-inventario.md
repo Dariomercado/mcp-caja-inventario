@@ -270,3 +270,27 @@ uno preexistente que la documentación daba por bueno.
 6. **T6 cerrado:** README (`883829d`), guion de demo (ya existía, `scripts/demo.ts`) y evidencia de
    hoy. Con esto quedan T1-T6 completos. El token de la corrida vence solo mañana; revocarlo es lo
    correcto pero no urgente.
+
+**L21** — Endurecimiento posterior a T6, sin `T#` en el plan: salió de leer el código propio después
+de cerrar, no de una review. Dos cambios, dos commits.
+
+1. **`cerrar()` abandonaba el apagado a la mitad (`4fbe370`).** El bucle `for … await` cortaba en el
+   primer rechazo: las sesiones siguientes quedaban abiertas y `servidorHttp.close()` no llegaba a
+   ejecutarse, así que el puerto quedaba tomado por un proceso que ya había decidido morir. Ahora
+   `Promise.allSettled` intenta **todas**, el listener se cierra igual y los fallos se informan
+   juntos. El entry point (`http.ts`) sale con `1` y el motivo por stderr en vez de morir callado.
+   El test abre dos sesiones, rompe `McpServer.prototype.close` a propósito y verifica tres cosas:
+   el conteo del error, que se intentaron **dos** cierres y que el `fetch` posterior falla porque el
+   listener quedó cerrado.
+2. **Los mensajes de fecha no explicaban el rechazo (`b7bb018`, deuda de L15).** `formato YYYY-MM-DD`
+   no dice cómo se ve una fecha válida y `no es una fecha del calendario` no dice qué tiene de malo
+   `2026-02-30`. Ahora nombran un ejemplo y el fallo concreto. El test que ya rechazaba `2026-02-30`
+   sin salir a la red pina además el mensaje: el texto es lo único que el modelo ve.
+3. **Evidencia:** suite **65/65** y `tsc --noEmit` en 0, medidos después de los dos commits.
+4. **Lo que NO se tocó, para no confundir cobertura con deuda saldada:** la envoltura
+   `MCP error -32602: Input validation error: …` sigue ahí (se mejoró el contenido, no el sobre), y
+   S11 sigue incumplido por `api-client.test.ts`. El README ya declara ambas.
+5. **Riesgo: item 3.** El código de salida ante un apagado fallido pasa de `0` a `1`, y eso es
+   contrato para quien supervise el proceso: un supervisor que solo mira el exit code ahora distingue
+   el cierre sucio del limpio. Es el cambio buscado, pero cambia comportamiento observable que no
+   estaba declarado en ninguna spec.
