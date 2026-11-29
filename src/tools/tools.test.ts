@@ -176,6 +176,20 @@ test('una fecha que no existe se rechaza antes de salir a la red', async () => {
   }
 });
 
+test('una fecha con formato roto explica el formato con un ejemplo', async () => {
+  const { cliente, pedidos } = clienteFalso(() => ({}));
+  const { client, cerrar } = await conectar(cliente);
+
+  try {
+    const resultado = await client.callTool({ name: 'reporte_caja', arguments: { fecha: '2026-11' } });
+    assert.equal((resultado as { isError?: boolean }).isError, true);
+    assert.equal(pedidos.length, 0, 'no deberia haber llamado a la API');
+    assert.match(textoDe(resultado), /por ejemplo 2026-11-28/);
+  } finally {
+    await cerrar();
+  }
+});
+
 test('un 403 se explica con el scope que falta y aclara que reintentar no cambia nada', async () => {
   const { cliente } = clienteFalso(() => {
     throw new ErrorApi('http', 'La API respondio 403: prohibido', { status: 403, codigo: 'FORBIDDEN' });

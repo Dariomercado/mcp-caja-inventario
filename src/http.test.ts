@@ -16,6 +16,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -104,6 +105,24 @@ async function abrirSesion(url: string): Promise<string> {
   assert.equal(respuesta.status, 200);
   assert.ok(idSesion, 'el initialize tiene que devolver un id de sesion');
   return idSesion;
+}
+
+/**
+ * Codigo del error de una conexion nueva al puerto, o `null` si acepto la conexion.
+ *
+ * Tiene que ser una conexion nueva y no un `fetch`: undici reusa el socket keep-alive que
+ * `closeAllConnections()` ya destruyo, asi que un `fetch` rechaza aunque el listener siga
+ * escuchando. Ese es el motivo por el que esta comprobacion existe.
+ */
+async function falloDeConexion(puerto: number): Promise<string | undefined> {
+  return new Promise<string | undefined>((resolver) => {
+    const conexion = connect({ host: '127.0.0.1', port: puerto });
+    conexion.once('connect', () => {
+      conexion.destroy();
+      resolver(undefined);
+    });
+    conexion.once('error', (error: NodeJS.ErrnoException) => resolver(error.code));
+  });
 }
 
 async function conCliente(
@@ -317,8 +336,35 @@ test('si una sesion no cierra, las demas y el puerto se cierran igual', async ()
   }
 
   assert.equal(intentos, 2, 'una sesion que falla no puede impedir el intento de la otra');
-  await assert.rejects(
-    fetch(servidor.url, { signal: AbortSignal.timeout(2_000) }),
+  assert.equal(
+    await falloDeConexion(servidor.puerto),
+    'ECONNREFUSED',
     'aunque una sesion falle, el listener tiene que quedar cerrado',
   );
+});
+
+test('una sesion que falla no impide el cierre real de la otra', async () => {
+  const servidor = await crearServidorHttp(CONFIG, { puerto: 0 });
+  const cierreOriginal = McpServer.prototype.close;
+  let llamadas = 0;
+  let segundaCerro = false;
+
+  try {
+    await abrirSesion(servidor.url);
+    await abrirSesion(servidor.url);
+
+    McpServer.prototype.close = (async function (this: unknown): Promise<void> {
+      llamadas += 1;
+      if (llamadas === 1) throw new Error('close roto a proposito');
+      await cierreOriginal.call(this);
+      segundaCerro = true;
+    }) as typeof cierreOriginal;
+
+    await assert.rejects(servidor.cerrar(), /no termino limpio \(1\)/);
+  } finally {
+    McpServer.prototype.close = cierreOriginal;
+  }
+
+  assert.equal(llamadas, 2);
+  assert.equal(segundaCerro, true, 'la sesion que no fallo tiene que cerrarse de verdad, no solo intentarse');
 });
