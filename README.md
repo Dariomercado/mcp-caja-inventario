@@ -198,7 +198,7 @@ drift: que una operación no tenga tool, que una tool apunte a una ruta que el c
 publica, o que el scope declarado no sea el que el contrato pide. Los tests de tools usan el par
 de transporte en memoria del SDK; los del transporte HTTP hablan con el cliente oficial.
 
-Evidencia actual: **64/64 tests** y `tsc --noEmit` en 0.
+Evidencia actual: **69/69 tests** y `tsc --noEmit` en 0.
 
 ## Qué no está hecho
 
