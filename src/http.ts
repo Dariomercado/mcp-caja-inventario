@@ -5,7 +5,7 @@
  * logica vive en `http-servidor.ts` para que los tests la levanten sin arrancar un proceso.
  */
 import { cargarConfig, cargarConfigHttp } from './config.ts';
-import { apagarAlSalir, apagadoUnico, salidaTrasFlush } from './apagado.ts';
+import { engancharSenales, salidaTrasFlush } from './apagado.ts';
 import { crearServidorHttp } from './http-servidor.ts';
 import { logError, logInfo } from './log.ts';
 
@@ -29,14 +29,13 @@ async function principal(): Promise<void> {
     );
   }
 
-  // La decision de codigo de salida vive en `apagado.ts`: aca solo se engancha la senal.
-  // `apagadoUnico` cubre SIGINT y SIGTERM pidiendo lo mismo, y `salidaTrasFlush` deja que el
-  // motivo salga por stderr antes de terminar.
-  const cerrar = apagadoUnico(() =>
-    apagarAlSalir(servidor, salidaTrasFlush((listo) => process.stderr.write('', listo), process.exit), logError),
-  );
-  process.once('SIGINT', cerrar);
-  process.once('SIGTERM', cerrar);
+  // El enganche de senales y la decision del codigo de salida viven en `apagado.ts`, donde se
+  // pueden probar: aca solo se le pasan el proceso y las funciones reales.
+  engancharSenales(servidor, {
+    salir: salidaTrasFlush((listo) => process.stderr.write('', listo), process.exit),
+    diagnostico: logError,
+    senales: process,
+  });
 }
 
 principal().catch((error: unknown) => {

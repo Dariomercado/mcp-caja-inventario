@@ -52,6 +52,61 @@ export function apagadoUnico(apagar: () => Promise<void>): () => Promise<void> {
  * el que existe. `esperarFlush` entrega el callback de una escritura que se completa despues de
  * las anteriores; en el servidor real es una escritura vacia en stderr.
  */
-export function salidaTrasFlush(esperarFlush: (listo: () => void) => void, salir: Salida): Salida {
-  return (codigo) => esperarFlush(() => salir(codigo));
+export function salidaTrasFlush(
+  esperarFlush: (listo: () => void) => void,
+  salir: Salida,
+  respaldo: Respaldo = RESPALDO_POR_DEFECTO,
+): Salida {
+  return (codigo) => {
+    let salio = false;
+    // `unref` para que un temporizador pendiente no mantenga vivo al proceso por si mismo:
+    // el respaldo existe para descolgar, no para sostener.
+    const temporizador = respaldo.programar(() => salirUnaVez(), respaldo.ms) as {
+      unref?: () => void;
+    };
+    temporizador.unref?.();
+
+    const salirUnaVez = (): void => {
+      if (salio) return;
+      salio = true;
+      salir(codigo);
+    };
+
+    esperarFlush(salirUnaVez);
+  };
+}
+
+/** Espera maxima por el drenaje de stderr antes de salir igual. */
+export type Respaldo = {
+  ms: number;
+  programar: (accion: () => void, ms: number) => unknown;
+};
+
+const RESPALDO_POR_DEFECTO: Respaldo = {
+  ms: 250,
+  programar: (accion, ms) => setTimeout(accion, ms),
+};
+
+/** Lo minimo de un emisor de senales: el proceso real y un doble en los tests. */
+export type FuenteSenales = {
+  once(evento: string, escucha: () => void): unknown;
+};
+
+/**
+ * Engancha SIGINT y SIGTERM a un unico apagado y devuelve ese cierre.
+ *
+ * Vive aca y no en `http.ts` porque el enganche es lo que hay que probar: que las dos senales
+ * lleguen al mismo cierre, que un cierre sucio informe su motivo y que el codigo de salida salga
+ * una sola vez. `http.ts` solo le pasa el proceso y las funciones reales.
+ */
+export function engancharSenales(
+  servidor: { cerrar: () => Promise<void> },
+  opciones: { salir: Salida; diagnostico: Diagnostico; senales: FuenteSenales },
+): () => Promise<void> {
+  const cerrar = apagadoUnico(() =>
+    apagarAlSalir(servidor, opciones.salir, opciones.diagnostico),
+  );
+  opciones.senales.once('SIGINT', () => void cerrar());
+  opciones.senales.once('SIGTERM', () => void cerrar());
+  return cerrar;
 }
